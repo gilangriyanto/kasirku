@@ -115,3 +115,18 @@ Hasilnya sama; aman dijalankan bersamaan dengan pembersihan otomatis.
 | `GET/POST customers`, `GET/POST customers/{id}`, `/active`, `/delete` | grup harga umum/teknisi/kontraktor; kasir boleh GET (dan POST bila `cashier_add_customer`=1) |
 | `GET/POST suppliers` (+ `/{id}`, `/active`, `/delete`) | Pemilik saja |
 | `GET/POST users`, `POST users/{id}` (nama, username, role), `POST users/{id}/password` `{password}`, `POST users/{id}/active` | password sementara diketik Pemilik; wajib diganti saat login; Pemilik terakhir terkunci |
+
+## Transaksi ditahan (kasir; Pemilik melihat semua)
+
+`POST held` `{items:[{product_id,qty,unit_id?,discount?}], customer_id?, discount_type?, discount_value?, note?, label?}` (maks 20 per kasir), `GET held`, `GET held/{id}` (baca saja: harga dihitung ulang, `warnings` untuk produk nonaktif / harga berubah / stok kurang), `POST held/{id}/discard`. Stok TIDAK dikurangi saat ditahan. Bayar lewat `POST sales` dengan `held_id`: tahanan terhapus di transaksi yang sama (dibayar dua kali dengan `held_id` yang sama ditolak).
+
+## Dashboard, laporan, audit (hanya Pemilik)
+
+| Endpoint | Keterangan |
+|---|---|
+| `GET dashboard?days=7\|14\|30` | hari ini (WIB): penjualan, retur, transaksi, laba kotor, void; stok menipis; piutang dan bon lewat tempo; hutang; grafik; top 5 produk dengan `period.label` |
+| `GET reports/{nama}` | `sales`, `profit`, `products`, `cashiers`, `stock`, `debts`, `cashflow`. Filter: `from`, `to` (TTTT-BB-HH, inklusif, WIB; awal bulan..hari ini bila kosong; maks ±3 tahun), `group=day\|month`, `cashier_id`, `method`, `include_void=1`; `products`: `by=qty\|revenue`, `limit`; `stock`: `category_id`, `include_inactive` |
+| `GET reports/{nama}?format=csv` | unduh CSV Excel Indonesia: UTF-8 + BOM, pemisah `;`, akhir baris CRLF, angka tanpa pemisah ribuan (desimal koma), teks berawalan `= + - @` diberi awalan `'` |
+| `GET audit?user_id,action,entity,entity_id,from,to,page,per_page` , `GET audit/actions` | audit log terbaru dulu (maks 200 per halaman) |
+
+Definisi angka laporan ada di `docs/DECISIONS.md` ("Laporan"). Ukur kecepatan pada data besar: `KASIRKU_TEST_DB_NAME=kasirku_test php backend/tests/perf.php --sales=50000` (MENGHAPUS isi database tes).

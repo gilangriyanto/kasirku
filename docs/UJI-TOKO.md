@@ -22,3 +22,12 @@ Yang bisa diotomatiskan akan dijadikan tes (backend: `backend/tests/run.php`). K
 | 16 | Impor 500 produk dari CSV: pratinjau menunjukkan baris salah + alasan, baru tersimpan setelah konfirmasi; satu baris salah = tidak ada yang tersimpan. | **otomatis** (run.php: 4 tes CSV; smoke-http) |
 | 17 | Pemilik terakhir tidak bisa dinonaktifkan/diturunkan, walau dua Pemilik saling menurunkan bersamaan. | **otomatis** (run.php: 2 tes Pengguna) |
 | 18 | Produk dinonaktifkan: hilang dari kasir, riwayat dan struk lama tetap benar walau nama diganti. | **otomatis** (run.php: Produk nonaktif) |
+| 19 | Pelanggan Teknisi (diskon grup 10%) membeli barang yang juga punya harga grosir: dipakai harga terendah, tidak ditumpuk; struk menampilkan potongan; tidak memakan batas diskon kasir. | **otomatis** (run.php: "Diskon grup") |
+| 20 | Pelanggan dengan batas bon Rp1.000.000 ngebon sampai melewati batas: kasir ditolak, lanjut dengan PIN Pemilik (tercatat); dua kasir ngebon bersamaan tidak sama-sama lolos. | **otomatis** (run.php: 3 tes "Batas bon", "Bon lewat jatuh tempo") |
+| 21 | Beli 2 roll kabel (1 roll = 100 m) Rp450.000/roll: stok +200 m, HPP rata-rata per meter benar; retur 1 roll mengembalikan 100 m. | **otomatis** (run.php: "Pembelian satuan beli") |
+| 22 | Tahan transaksi, ubah harga dan nonaktifkan salah satu produk, lanjutkan: peringatan jelas, tidak error; bayar dua kali dari tahanan yang sama ditolak. | **otomatis** (run.php: "Transaksi ditahan"; smoke-http) |
+| 23 | Laporan hari ini cocok dengan buku kas, daftar faktur, dan saldo bon (data ratusan transaksi campuran: void, retur, bon, QRIS). | **otomatis** (run.php: "Rekonsiliasi laporan dengan data acak", 2 seed; mutasi terdeteksi) |
+| 24 | Barang dengan harga beli 0 terjual: laporan laba menandainya "HPP belum diketahui" dan memisahkan nilainya. | **otomatis** (run.php: "Laporan: angka pasti") |
+| 25 | Ekspor laporan dibuka di Excel Indonesia: kolom rapi, angka bisa dijumlah, nama barang berkoma/kutip tidak merusak kolom. | sebagian (format dites otomatis: BOM, `;`, angka polos; **buka sungguhan di Excel = manual**) |
+| 26 | Laporan setahun 50.000 transaksi tetap cepat. | **diukur** (`backend/tests/perf.php`; semua laporan < 1,5 detik di laptop pengembangan; belum diukur di hosting sungguhan) |
+| 27 | Pemilik menelusuri audit log: siapa memberi diskon/void/retur, filter pengguna, aksi, tanggal. | **otomatis** (run.php: "Audit log") |

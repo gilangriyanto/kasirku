@@ -1,7 +1,10 @@
 <?php
 declare(strict_types=1);
 
+use Kasirku\AuditService;
 use Kasirku\Auth;
+use Kasirku\HeldCartService;
+use Kasirku\ReportService;
 use Kasirku\AuthError;
 use Kasirku\CashService;
 use Kasirku\ConflictError;

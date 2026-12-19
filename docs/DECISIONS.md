@@ -67,3 +67,32 @@ Kunci pengaturan (diubah Pemilik lewat `POST settings`, tercatat sebelum/sesudah
 - **Batas bon per pelanggan** (customers.credit_limit, kosong = tanpa batas), diatur Pemilik. Penjualan bon yang membuat saldo melewati batas: kasir butuh PIN Pemilik (aksi credit, tercatat di audit); Pemilik langsung lolos, tercatat credit_override_owner. Saldo dibaca dengan locking read setelah baris pelanggan dikunci, sehingga dua kasir bersamaan tidak bisa sama-sama lolos.
 - **Pelanggan dengan bon lewat jatuh tempo**: pengaturan on_overdue_policy = warn (awal: tetap boleh, dengan peringatan) / lock (kasir ditolak, Pemilik boleh dengan peringatan) / pin (butuh PIN Pemilik).
 - Harga beli 0: laporan laba menandai produk itu "HPP belum diketahui" dan menampilkan jumlahnya terpisah (dikerjakan di Bagian C).
+
+## Transaksi ditahan (Langkah C1)
+
+- Disimpan di server (tabel `held_carts`) per kasir; Pemilik melihat dan boleh membuang semua. Maksimal 20 per kasir (batas pengaman, bukan aturan toko). Kasir lain tidak bisa melihat atau membuka tahanan orang lain.
+- Menahan tidak mengurangi stok dan tidak mengunci harga. Saat dilanjutkan harga DIHITUNG ULANG; produk nonaktif dikeluarkan dari keranjang dengan peringatan, harga berubah dan stok kurang hanya peringatan (bukan error). Yang menentukan tetap checkout saat dibayar.
+- Tahanan tidak kedaluwarsa otomatis (belum ada keputusan); Pemilik dapat membuangnya.
+
+## Laporan dan dashboard (Langkah C2-C3)
+
+Semua laporan hanya untuk Pemilik (`report.read`; kasir tidak punya laporan). Tanggal dan "hari ini" memakai WIB.
+
+- **Penjualan** = jumlah `total` faktur berstatus selesai pada tanggal faktur. **Faktur void tidak dihitung** (tetapi bisa ditampilkan terpisah dengan `include_void`).
+- **Retur** = refund retur penjualan pada **tanggal retur** (bukan tanggal faktur asal), hanya untuk faktur yang tidak void. Retur mengurangi penjualan dan laba pada tanggal itu. **Penjualan bersih = penjualan - retur.**
+- **Laba kotor** = penjualan bersih - PPN (bagian pajak faktur, dan bagian pajak dalam retur secara proporsional) - HPP (jumlah x HPP snapshot saat transaksi; HPP barang yang diretur dikurangkan).
+- **HPP belum diketahui**: barang yang terjual dengan HPP 0 (harga beli belum diisi) ditandai. Pendapatan mereka (di luar PPN) ditampilkan terpisah (`unknown_cost_revenue`), disertai daftar produknya, dan `gross_profit_known` = laba kotor setelah pendapatan itu dikeluarkan. Dashboard juga menampilkan jumlah produk ber-stok dengan HPP 0.
+- **Produk terlaris**: urut jumlah bersih (default) atau nilai; jumlah/nilai bersih dari retur (retur dihitung pada faktur asalnya, berbeda dari laporan Penjualan yang memakai tanggal retur; selisih ini disengaja agar produk yang diretur tidak tampak terlaris).
+- **Stok & nilai persediaan** = keadaan SAAT INI (bukan per tanggal): nilai = stok x HPP rata-rata per produk (dibulatkan per produk).
+- **Hutang-piutang** = keadaan saat ini dari faktur terbuka (bon pelanggan, pembelian tempo); tidak ada kolom saldo tersendiri. "Lewat tempo" = jatuh tempo sebelum hari ini.
+- **Arus kas** = buku kas (`cash_entries`); saldo awal = jumlah sebelum tanggal awal; entri pembalik tampil sebagai entri arah berlawanan.
+- **Stok menipis** (dashboard) = produk aktif dengan stok minimum > 0 dan stok <= stok minimum (stok minimum 0 = tidak dipantau).
+- **Top 5 produk di dashboard** memakai periode yang sama dengan grafik (7/14/30 hari terakhir) dan labelnya ikut berubah (memperbaiki audit #2).
+
+## CSV laporan (Langkah C5)
+
+UTF-8 dengan BOM, pemisah `;` (Excel Indonesia), CRLF, angka tanpa pemisah ribuan; **desimal memakai koma** (agar terbaca sebagai angka di Excel berlokal Indonesia; titik akan terbaca sebagai teks/tanggal). Teks berawalan `=`, `+`, `-`, `@` diberi awalan `'` supaya tidak dijalankan sebagai rumus. **Belum dicoba di Excel sungguhan** (hanya dites format dan penguraian ulang).
+
+## Performa laporan (Langkah C7)
+
+Diukur dengan `backend/tests/perf.php`: 50.000 faktur setahun (~150.000 item, 4.400 retur, 25.000 catatan kas, 2.000 produk) di MariaDB 10.11 laptop pengembangan. Sebelum indeks: laba kotor 3,4 dtk, piutang 0,9 dtk, dashboard 1,2 dtk. Sesudah migrasi 004 dan perbaikan (laporan laba tidak lagi menjalankan agregasi dua kali): semua laporan di bawah 1,5 dtk (laba kotor 1,4 dtk; produk terlaris 0,95 dtk; lainnya <0,6 dtk). Harga: indeks tambahan membuat tulis data sedikit lebih lambat dan memakai ruang disk (puluhan MB untuk 50.000 faktur). Belum diukur di shared hosting sungguhan.

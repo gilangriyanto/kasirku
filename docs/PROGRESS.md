@@ -2,6 +2,37 @@
 
 > Baca file ini dulu di awal setiap sesi.
 
+## Langkah 2 - Bagian B2 + C: batas bon, satuan beli, migrasi, tahanan, dashboard, laporan (selesai, menunggu konfirmasi untuk Langkah 3)
+
+- [x] B2-1 Diskon persen per grup pelanggan (pengaturan Pemilik, harga terendah vs grosir), batas bon per pelanggan (PIN Pemilik untuk melewati), kebijakan bon lewat jatuh tempo (`bon_overdue_policy`), kasir boleh menambah pelanggan (data dasar). Migrasi 002.
+- [x] B2-2 Pembelian dalam satuan beli (dus, roll) + retur pembelian dalam satuan beli; HPP per satuan dasar. Migrasi 003.
+- [x] B2-3 Sistem migrasi (`migrations/NNN_*.sql`, `tools/migrate.php`, baseline 001). **Cara menjalankan di hosting tanpa SSH BELUM diimplementasikan: menunggu keputusan (opsi A-D di `docs/MIGRASI.md`).**
+- [x] C1 Transaksi ditahan di server. C2 Dashboard. C3 Tujuh laporan + filter. C4 Tes rekonsiliasi data acak (2 seed; mutasi terdeteksi). C5 CSV Excel Indonesia. C6 Tampilan audit log. C7 Indeks (migrasi 004) + `tests/perf.php`.
+
+### Hasil verifikasi
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `php -l` (37 file PHP) | 0 error di PHP 8.6.1 dan 8.1.31 |
+| Tes backend `backend/tests/run.php` | **80/80** di PHP 8.6.1 dan **80/80** di PHP 8.1.31 (MariaDB 10.11.20) |
+| Smoke HTTP (server bawaan PHP) | **78/78** |
+| Smoke Apache (`.htaccess` + API lewat Apache XAMPP) | **11/11 + 78/78** |
+| Performa `tests/perf.php` (50.000 faktur setahun) | semua laporan < 1,5 dtk (laba kotor 1,4 dtk, produk terlaris 0,95 dtk; sebelumnya 3,4 dtk dan 0,9-1,2 dtk untuk piutang/dashboard) |
+| `npm test` | 26/26 |
+| `npm run lint` | 1 error + 11 warning (lama, `pos.tsx:62`; frontend tidak disentuh) |
+| `npm run build` | exit 0 |
+
+### Yang belum terbukti
+
+- MySQL 5.7 dan MariaDB 10.3 belum diuji langsung (hanya MariaDB 10.11); SQL ditinjau statis. Hosting cPanel sungguhan belum dicoba; performa laporan diukur di laptop, bukan hosting.
+- CSV belum dibuka di Excel sungguhan.
+- Frontend belum tersambung ke API baru (Langkah 3).
+
+### Menunggu keputusan pemilik proyek
+
+1. **Cara menjalankan migrasi di hosting tanpa SSH** (rekomendasi: A = tombol "Perbarui database" khusus Pemilik, dengan D = skrip CLI/cron sebagai cadangan; lihat `docs/MIGRASI.md`).
+2. Tahanan transaksi: apakah perlu kedaluwarsa otomatis (mis. 7 hari)? Saat ini tidak.
+3. Kasir tidak punya akses laporan/dashboard apa pun. Perlu "ringkasan penjualan sendiri" untuk kasir?
 ## Langkah 2 - Bagian B: data master (selesai, menunggu konfirmasi untuk Bagian C)
 
 - [x] B0 PIN Pemilik 6 angka; pembersihan otomatis idempotency key > 7 hari (oportunistik 1x/jam + `backend/tools/maintenance.php` untuk cron, lihat README).
@@ -11,7 +42,7 @@
 - [x] B4 Pengguna: CRUD, reset password, role, nonaktifkan, Pemilik terakhir terkunci, audit.
 - [x] B5 Pengaturan toko lengkap + ubah PIN (wajib password) + validasi logo; semua tercatat.
 
-Belum / catatan Bagian B: pembelian dalam satuan jual (per dus) belum; grup harga pelanggan belum memengaruhi harga (butuh keputusan, lihat DECISIONS.md); perubahan skema masih lewat edit `schema.sql` (belum ada database produksi, jadi belum perlu migrasi `migrations/NNN_*.sql`; mulai sekarang bila sudah ada data nyata).
+Catatan Bagian B (sudah ditutup di B2): pembelian satuan beli dan grup harga sudah dikerjakan; sekarang semua perubahan skema WAJIB lewat migrasi `migrations/NNN_*.sql` + `schema.sql`.
 ## Langkah 2 - Bagian A: keamanan transaksi (selesai, menunggu konfirmasi untuk Bagian B)
 
 - [x] A1 Idempotency key untuk semua POST non-auth (`Idempotency-Key`, tabel `idempotency_keys`): kirim ulang = satu catatan + respons sama; permintaan kedua saat yang pertama masih diproses menunggu lalu menerima respons yang sama; gagal = kunci ikut rollback.

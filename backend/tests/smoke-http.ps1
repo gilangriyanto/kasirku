@@ -158,6 +158,44 @@ try {
   $r = Call POST '/sales/items/1/return' @{ qty = 1 } $kc $ks
   Check 'kasir retur langsung ke API -> 403' ($r.Code -eq 403)
 
+  "== Transaksi ditahan, laporan, dashboard, audit (Pemilik) dan batasan kasir"
+  $d1 = (Get-Date).AddDays(-30).ToString('yyyy-MM-dd'); $d2 = (Get-Date).AddDays(2).ToString('yyyy-MM-dd')
+  $r = Call POST '/held' @{ items = @(@{ product_id = 1; qty = 1 }); label = 'Pak Uji' } $kc $ks
+  Check 'kasir menahan transaksi -> 200' ($r.Code -eq 200 -and $r.Json.data.id -ge 1) $r.Text
+  $heldId = $r.Json.data.id
+  $r = Call GET '/held' $null $null $ks
+  Check 'kasir melihat tahanannya' ($r.Code -eq 200 -and @($r.Json.data).Count -eq 1 -and $r.Json.data[0].label -eq 'Pak Uji')
+  $r = Call GET '/held' $null $null $ow
+  Check 'Pemilik melihat semua tahanan' ($r.Code -eq 200 -and @($r.Json.data).Count -eq 1 -and $r.Json.data[0].cashier_name)
+  $r = Call GET "/held/$heldId" $null $null $ks
+  Check 'melanjutkan tahanan: harga dihitung ulang' ($r.Code -eq 200 -and $r.Json.data.items.Count -eq 1 -and $r.Json.data.items[0].unit_price -eq 25000) $r.Text
+  $r = Call POST '/sales' @{ method = 'cash'; received = 100000; held_id = $heldId; items = @(@{ product_id = 1; qty = 1 }) } $kc $ks
+  Check 'bayar dengan held_id -> 200' ($r.Code -eq 200) $r.Text
+  $r = Call GET "/held/$heldId" $null $null $ks
+  Check 'tahanan hilang setelah dibayar -> 422' ($r.Code -eq 422)
+
+  $r = Call GET "/reports/sales?from=$d1&to=$d2" $null $null $ks
+  Check 'kasir membuka laporan -> 403' ($r.Code -eq 403)
+  $r = Call GET '/dashboard' $null $null $ks
+  Check 'kasir membuka dashboard -> 403' ($r.Code -eq 403)
+  $r = Call GET '/audit' $null $null $ks
+  Check 'kasir membuka audit log -> 403' ($r.Code -eq 403)
+  foreach ($name in 'sales','profit','products','cashiers','stock','debts','cashflow') {
+    $r = Call GET "/reports/${name}?from=$d1&to=$d2" $null $null $ow
+    Check "laporan $name -> 200" ($r.Code -eq 200 -and $r.Json.data.title -and $r.Json.data.columns) $r.Text
+  }
+  $r = Call GET "/reports/sales?from=$d1&to=$d2" $null $null $ow
+  Check 'laporan penjualan memuat transaksi tadi' ($r.Json.data.totals.transactions -ge 1 -and $r.Json.data.totals.sales -ge 25000)
+  $r = Call GET '/reports/sales?from=2099-12-31&to=2020-01-01' $null $null $ow
+  Check 'rentang tanggal terbalik -> 422' ($r.Code -eq 422)
+  $x = Invoke-WebRequest -Uri "http://127.0.0.1:$Port$Base/reports/sales?format=csv&from=$d1&to=$d2" -WebSession $ow -UseBasicParsing
+  Check 'ekspor CSV laporan -> text/csv, BOM, pemisah ;' ($x.StatusCode -eq 200 -and $x.Headers['Content-Type'] -match 'text/csv' -and $x.Headers['Content-Disposition'] -match 'laporan-sales' -and $x.Content[0] -eq [char]0xFEFF -and $x.Content -match 'Periode;Transaksi;Penjualan')
+  $r = Call GET '/dashboard?days=14' $null $null $ow
+  Check 'dashboard -> 200 dengan grafik 14 hari dan label periode' ($r.Code -eq 200 -and $r.Json.data.chart.points.Count -eq 14 -and $r.Json.data.top_products.period.label -match '14 hari terakhir') $r.Text
+  $r = Call GET '/audit?action=sale_create&per_page=5' $null $null $ow
+  Check 'audit log Pemilik -> 200 terfilter' ($r.Code -eq 200 -and $r.Json.data.total -ge 1 -and $r.Json.data.rows[0].action -eq 'sale_create')
+  $r = Call GET '/audit/actions' $null $null $ow
+  Check 'daftar jenis aksi audit' ($r.Code -eq 200 -and $r.Json.data -contains 'sale_create')
   "== Logout"
   $r = Call POST '/auth/logout' $null $csrf $ow
   Check 'logout -> 200' ($r.Code -eq 200)
