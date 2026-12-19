@@ -25,7 +25,11 @@ INSERT INTO settings (k, v) VALUES
   ('cashier_max_discount_pct', '0'),
   ('cashier_return', 'pin'),
   ('cashier_void', 'pin'),
-  ('cashier_add_customer', '0'),
+  ('cashier_add_customer', '1'),
+  ('group_discount_umum', '0'),
+  ('group_discount_teknisi', '0'),
+  ('group_discount_kontraktor', '0'),
+  ('bon_overdue_policy', 'warn'),
   ('maintenance_at', '2000-01-01 00:00:00');
 
 CREATE TABLE users (
@@ -131,6 +135,7 @@ CREATE TABLE customers (
   phone VARCHAR(30) NOT NULL DEFAULT '',
   address VARCHAR(255) NOT NULL DEFAULT '',
   price_group ENUM('umum','teknisi','kontraktor') NOT NULL DEFAULT 'umum',
+  credit_limit BIGINT NULL,
   active TINYINT(1) NOT NULL DEFAULT 1,
   created_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
@@ -191,6 +196,7 @@ CREATE TABLE sales (
   due_date DATE NULL,
   status ENUM('completed','void') NOT NULL DEFAULT 'completed',
   note VARCHAR(255) NOT NULL DEFAULT '',
+  price_group VARCHAR(20) NULL,
   voided_at DATETIME NULL,
   voided_by BIGINT UNSIGNED NULL,
   void_reason VARCHAR(255) NULL,
@@ -216,6 +222,9 @@ CREATE TABLE sale_items (
   unit_cost DECIMAL(14,2) NOT NULL,
   discount BIGINT NOT NULL DEFAULT 0,
   line_total BIGINT NOT NULL,
+  list_price BIGINT NULL,
+  price_source VARCHAR(10) NOT NULL DEFAULT 'normal',
+  group_discount BIGINT NOT NULL DEFAULT 0,
   unit_name VARCHAR(50) NULL,
   sold_unit VARCHAR(50) NULL,
   sold_unit_qty DECIMAL(12,3) NULL,

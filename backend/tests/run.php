@@ -1241,7 +1241,9 @@ t('Pelanggan: CRUD, grup harga, validasi, saldo bon, hapus hanya tanpa transaksi
     throws(DomainError::class, fn() => MasterService::createParty($o, 'customers', ['name' => 'X', 'price_group' => 'vip']), 'Grup harga');
     throws(DomainError::class, fn() => MasterService::createParty($o, 'customers', ['name' => 'X', 'phone' => 'abc']), 'telepon');
     throws(DomainError::class, fn() => MasterService::createParty($o, 'customers', ['name' => '']), 'wajib');
-    throws(ForbiddenError::class, fn() => MasterService::createParty($c, 'customers', ['name' => 'Kasir Buat']), 'Pemilik');
+    eq(MasterService::createParty($c, 'customers', ['name' => 'Kasir Buat'])['name'], 'Kasir Buat', 'kasir boleh menambah pelanggan secara bawaan');
+    \Kasirku\SettingsService::update($o, ['cashier_add_customer' => false]);
+    throws(ForbiddenError::class, fn() => MasterService::createParty($c, 'customers', ['name' => 'Kasir Buat 2']), 'Pemilik');
     throws(ForbiddenError::class, fn() => MasterService::updateParty($c, 'customers', 1, ['name' => 'x']));
     throws(ForbiddenError::class, fn() => MasterService::setActiveParty($c, 'customers', 1, false));
     // pengaturan Pemilik: kasir boleh menambah pelanggan baru (tetap tidak boleh ubah/nonaktifkan)
@@ -1262,8 +1264,8 @@ t('Pelanggan: CRUD, grup harga, validasi, saldo bon, hapus hanya tanpa transaksi
     throws(DomainError::class, fn() => SaleService::checkout($c, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 1)]]), 'Pelanggan');
     DebtService::payCustomer($c, 1, 10000, 'cash'); // bon lama tetap bisa dibayar
     eq(MasterService::getParty($o, 'customers', 1)['balance'], 40000, 'bayar bon pelanggan nonaktif tetap jalan');
-    eq(count(MasterService::listParty($c, 'customers', [])['items']), 3, 'kasir tidak melihat yang nonaktif (4 pelanggan, 1 nonaktif)');
-    eq(MasterService::listParty($o, 'customers', ['active' => 'all'])['total'], 4, 'Pemilik melihat semua');
+    eq(count(MasterService::listParty($c, 'customers', [])['items']), 4, 'kasir tidak melihat yang nonaktif (5 pelanggan, 1 nonaktif)');
+    eq(MasterService::listParty($o, 'customers', ['active' => 'all'])['total'], 5, 'Pemilik melihat semua');
     eq(MasterService::listParty($o, 'customers', ['group' => 'kontraktor', 'active' => 'all'])['total'], 1, 'filter grup');
     eq(MasterService::listParty($o, 'customers', ['q' => 'santo', 'active' => 'all'])['items'][0]['name'], 'Budi Santoso', 'cari nama');
     $free = MasterService::createParty($o, 'customers', ['name' => 'Salah Ketik']);
@@ -1546,6 +1548,117 @@ t('Migrasi: urutan, checksum (migrasi lama diubah ditolak), kegagalan tidak dica
     throws(RuntimeException::class, fn() => Migrator::run($pdo3, $dir2), 'sedang berjalan');
     $other->query("SELECT RELEASE_LOCK('kasirku_migrate')")->fetchAll();
     $other->exec('DROP DATABASE kasirku_migrate_test');
+});
+
+// ---------- Diskon grup, batas bon, bon lewat jatuh tempo (Langkah 2B2-1) ----------
+
+t('Diskon grup: persen per grup (pengaturan Pemilik), harga terendah antara grup dan grosir (tidak ditumpuk), tidak masuk batas diskon kasir, tampil di struk', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    Db::run('UPDATE products SET stock = 1000 WHERE id = 1');
+    $teknisi = (int) MasterService::createParty($o, 'customers', ['name' => 'Pak Teknisi', 'price_group' => 'teknisi'])['id'];
+    throws(ForbiddenError::class, fn() => \Kasirku\SettingsService::update($c, ['group_discount_teknisi' => 10]));
+    throws(DomainError::class, fn() => \Kasirku\SettingsService::update($o, ['group_discount_teknisi' => 101]), 'Diskon grup');
+    \Kasirku\SettingsService::update($o, ['group_discount_teknisi' => '10', 'group_discount_kontraktor' => 3.5]);
+    eq([Settings::str('group_discount_umum'), Settings::str('group_discount_kontraktor')], ['0', '3.5'], 'awal 0, desimal tersimpan');
+    // MCB 25000 tanpa tier: grup 10% = 22500; kasir tanpa PIN (batas diskon 0%) tetap boleh
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'customer_id' => $teknisi, 'items' => [item(2, 2)]]);
+    $it = $s['items'][0];
+    eq([$it['unit_price'], $it['list_price'], $it['price_source'], $it['group_discount']], [22500, 25000, 'group', 5000], 'baris: harga grup + potongan');
+    eq([$s['total'], $s['group_discount_total'], $s['price_group'], $s['discount']], [45000, 5000, 'teknisi', 0], 'struk memuat potongan grup; diskon kasir 0');
+    eq(count(audits('pin_approval')), 0, 'diskon grup tidak memakai PIN');
+    // pelanggan umum / tanpa pelanggan: harga normal
+    eq(SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]])['items'][0]['price_source'], 'normal', 'tanpa pelanggan');
+    eq(SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'customer_id' => 1, 'items' => [item(2, 1)]])['items'][0]['unit_price'], 25000, 'grup umum 0%');
+    // kabel: list 5000, tier >=50 -> 4500. grup 10% = 4500 (sama: tier), qty 60
+    $k = SaleService::checkout($c, ['method' => 'cash', 'received' => 1000000, 'customer_id' => $teknisi, 'items' => [item(1, 60)]])['items'][0];
+    eq([$k['unit_price'], $k['price_source']], [4500, 'tier'], 'sama rendah: dianggap grosir, tidak ditumpuk jadi 4050');
+    \Kasirku\SettingsService::update($o, ['group_discount_teknisi' => 15]);
+    $k = SaleService::checkout($c, ['method' => 'cash', 'received' => 1000000, 'customer_id' => $teknisi, 'items' => [item(1, 60)]])['items'][0];
+    eq([$k['unit_price'], $k['price_source'], $k['group_discount']], [4250, 'group', 45000], 'grup 15% (4250) lebih rendah dari grosir (4500)');
+    \Kasirku\SettingsService::update($o, ['group_discount_teknisi' => 5]);
+    $k = SaleService::checkout($c, ['method' => 'cash', 'received' => 1000000, 'customer_id' => $teknisi, 'items' => [item(1, 60)]])['items'][0];
+    eq([$k['unit_price'], $k['price_source'], $k['group_discount']], [4500, 'tier', 0], 'grup 5% (4750) lebih tinggi: tetap grosir');
+    $k = SaleService::checkout($c, ['method' => 'cash', 'received' => 1000000, 'customer_id' => $teknisi, 'items' => [item(1, 10)]])['items'][0];
+    eq([$k['unit_price'], $k['price_source']], [4750, 'group'], 'qty 10 tanpa grosir: harga grup');
+    // diskon kasir tetap dibatasi terhadap harga SETELAH diskon grup
+    throws(\Kasirku\PinRequiredError::class, fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'customer_id' => $teknisi, 'items' => [item(2, 1, 100)]]));
+    $old = Db::one('SELECT unit_price FROM sale_items WHERE id = ?', [$s['items'][0]['id']])['unit_price'];
+    \Kasirku\SettingsService::update($o, ['group_discount_teknisi' => 50]);
+    eq(Db::one('SELECT unit_price FROM sale_items WHERE id = ?', [$s['items'][0]['id']])['unit_price'], $old, 'ubah pengaturan tidak mengubah struk lama');
+});
+
+t('Batas bon: kasir butuh PIN untuk melewati, Pemilik tercatat, hanya Pemilik yang mengatur, tidak lolos dua penjualan bersamaan', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    throws(ForbiddenError::class, fn() => MasterService::updateParty($c, 'customers', 1, ['credit_limit' => 999999]));
+    throws(ForbiddenError::class, fn() => MasterService::createParty($c, 'customers', ['name' => 'X', 'credit_limit' => 5000]), 'Pemilik');
+    throws(ForbiddenError::class, fn() => MasterService::createParty($c, 'customers', ['name' => 'X', 'price_group' => 'teknisi']), 'Pemilik');
+    eq(MasterService::createParty($c, 'customers', ['name' => 'Dasar Saja', 'phone' => '0812345', 'address' => 'Jl A'])['price_group'], 'umum', 'kasir isi data dasar');
+    throws(DomainError::class, fn() => MasterService::updateParty($o, 'customers', 1, ['credit_limit' => 0]), 'lebih dari 0');
+    throws(DomainError::class, fn() => MasterService::updateParty($o, 'customers', 1, ['credit_limit' => -5]), 'lebih dari 0');
+    eq(MasterService::updateParty($o, 'customers', 1, ['credit_limit' => 100000])['credit_limit'], 100000, 'batas diset Pemilik');
+    $bon = fn(array $u, int $qty, array $extra = []) => SaleService::checkout($u, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, $qty)]] + $extra);
+    $bon($c, 3); // 75000
+    eq(reasonOf(fn() => $bon($c, 2)), 'pin_required', '75000 + 50000 > 100000');
+    eq(reasonOf(fn() => $bon($c, 2, ['owner_pin' => '000999'])), 'pin_invalid', 'PIN salah');
+    eq(DebtService::customerBalance(1), 75000, 'tidak ada penjualan yang lolos');
+    $s = $bon($c, 2, ['owner_pin' => '482913']);
+    eq(DebtService::customerBalance(1), 125000, 'lolos dengan PIN');
+    $a = audits('pin_approval');
+    $x = json_decode($a[count($a) - 1]['after_json'], true);
+    eq([$x['action'], $x['approved_by'], $x['cashier_id']], ['credit', 1, 2], 'tercatat kasir + penyetuju');
+    $own = $bon($o, 1);
+    eq(count($own['warnings']), 1, 'Pemilik lolos dengan peringatan');
+    eq(count(audits('credit_override_owner')), 1, 'dan tercatat');
+    MasterService::updateParty($o, 'customers', 1, ['credit_limit' => null]);
+    $bon($c, 5);
+    eq(MasterService::getParty($o, 'customers', 1)['credit_limit'], null, 'kosong = tanpa batas');
+    eq(count($bon($c, 1)['warnings']), 0, 'tanpa batas: tidak ada peringatan');
+});
+
+t('Batas bon: dua kasir menjual bon bersamaan untuk pelanggan yang sama -> hanya satu yang lolos batas', function () {
+    [$o, $c] = fixtures();
+    $c2 = UserService::create($o, ['name' => 'Kasir 3', 'username' => 'kasir3', 'role' => 'cashier', 'password' => 'Sementara-123']);
+    ShiftService::open($o, 0);
+    ShiftService::open($c, 0);
+    ShiftService::open(['id' => (int) $c2['id'], 'name' => 'Kasir 3', 'role' => 'cashier'], 0);
+    MasterService::updateParty($o, 'customers', 1, ['credit_limit' => 100000]);
+    $sale = ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 3)]]; // 75000 masing-masing
+    $r = spawnWorkers([['user_id' => 2, 'sale' => $sale], ['user_id' => (int) $c2['id'], 'sale' => $sale]]);
+    eq(count(array_filter($r, fn($x) => $x['ok'])), 1, 'tepat satu lolos');
+    eq(DebtService::customerBalance(1), 75000, 'saldo tidak melewati batas');
+});
+
+t('Bon lewat jatuh tempo: kebijakan warn (awal) / block / pin; lunas = tidak dianggap lewat tempo', function () {
+    [$o, $c] = fixtures();
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    atWib('2026-10-01T09:00:00+07:00', function () use ($o, $c) {
+        withShifts($o, $c);
+        SaleService::checkout($c, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 1)]]); // jatuh tempo 2026-10-31
+    });
+    atWib('2026-12-20T09:00:00+07:00', function () use ($o, $c) {
+        eq(Settings::str('bon_overdue_policy'), 'warn', 'nilai awal: tetap boleh, dengan peringatan');
+        $bon = fn(array $u, array $e = []) => SaleService::checkout($u, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 1)]] + $e);
+        $s = $bon($c);
+        eq(count($s['warnings']), 1, 'warn: lolos + peringatan');
+        eq(str_contains($s['warnings'][0], 'lewat jatuh tempo'), true, 'isi peringatan');
+        throws(DomainError::class, fn() => \Kasirku\SettingsService::update($o, ['bon_overdue_policy' => 'kacau']), 'warn');
+        \Kasirku\SettingsService::update($o, ['bon_overdue_policy' => 'block']);
+        throws(DomainError::class, fn() => $bon($c), 'diblokir');
+        throws(DomainError::class, fn() => $bon($c, ['owner_pin' => '482913']), 'diblokir');
+        eq(count($bon($o)['warnings']), 1, 'block: Pemilik tetap boleh (dengan peringatan)');
+        \Kasirku\SettingsService::update($o, ['bon_overdue_policy' => 'pin']);
+        eq(reasonOf(fn() => $bon($c)), 'pin_required', 'pin: butuh PIN');
+        $bon($c, ['owner_pin' => '482913']);
+        eq(count(audits('pin_approval')) >= 1, true, 'pemakaian PIN tercatat');
+        // penjualan tunai tidak terpengaruh
+        eq(count(SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'customer_id' => 1, 'items' => [item(2, 1)]])['warnings']), 0, 'tunai tidak diperiksa');
+        // lunas semua -> tidak lagi lewat tempo
+        DebtService::payCustomer($c, 1, DebtService::customerBalance(1), 'cash');
+        eq(count($bon($c)['warnings']), 0, 'setelah lunas tidak ada peringatan');
+    });
 });
 
 $failed = 0;

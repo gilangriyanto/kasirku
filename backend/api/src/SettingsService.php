@@ -69,6 +69,16 @@ final class SettingsService
                     throw new DomainError('Tempo bon harus 0 sampai 365 hari.');
                 }
                 $v = (string) (int) $v;
+            } elseif ($k === 'bon_overdue_policy') {
+                if (!in_array($v, ['warn', 'block', 'pin'], true)) {
+                    throw new DomainError('Kebijakan bon lewat jatuh tempo harus warn (peringatan), block (blokir), atau pin (butuh PIN Pemilik).');
+                }
+            } elseif (preg_match('/^group_discount_(umum|teknisi|kontraktor)$/', $k)) {
+                if (!is_numeric($v) || $v < 0 || $v > 100) {
+                    throw new DomainError('Diskon grup harus 0 sampai 100 persen.');
+                }
+                $v = rtrim(rtrim(number_format((float) $v, 2, '.', ''), '0'), '.');
+                $v = $v === '' ? '0' : $v;
             } elseif ($k === 'cashier_max_discount_pct') {
                 if (!is_numeric($v) || $v < 0 || $v > 100) {
                     throw new DomainError('Batas diskon kasir harus 0 sampai 100 persen.');

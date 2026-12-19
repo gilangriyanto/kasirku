@@ -6,10 +6,11 @@ namespace Kasirku;
 /** Piutang pelanggan (bon) dan hutang supplier. Saldo selalu dihitung dari faktur, tidak disimpan terpisah. */
 final class DebtService
 {
-    public static function customerBalance(int $customerId): int
+    /** $lock = true: pembacaan mengunci dan melihat data TERBARU (wajib untuk pemeriksaan batas bon di dalam transaksi). */
+    public static function customerBalance(int $customerId, bool $lock = false): int
     {
         return (int) Db::one(
-            "SELECT COALESCE(SUM(GREATEST(0, total - returned_total - paid_total)), 0) b FROM sales WHERE customer_id = ? AND method = 'bon' AND status = 'completed'",
+            "SELECT COALESCE(SUM(GREATEST(0, total - returned_total - paid_total)), 0) b FROM sales WHERE customer_id = ? AND method = 'bon' AND status = 'completed'" . ($lock ? ' FOR UPDATE' : ''),
             [$customerId]
         )['b'];
     }

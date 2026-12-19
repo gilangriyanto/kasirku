@@ -203,6 +203,7 @@ final class MasterService
             ];
             if ($table === 'customers') {
                 $row['price_group'] = $r['price_group'];
+                $row['credit_limit'] = $r['credit_limit'] === null ? null : (int) $r['credit_limit'];
             }
             $out[] = $row;
         }
@@ -213,7 +214,7 @@ final class MasterService
     {
         self::assertParty($table);
         if ($table === 'customers') {
-            self::requireCustomerWrite($actor, true);
+            self::requireCustomerWrite($actor, true, $in);
         } else {
             Permissions::require($actor, 'supplier.manage');
         }
@@ -221,7 +222,7 @@ final class MasterService
         return Db::tx(function () use ($actor, $table, $f) {
             $now = Db::now();
             if ($table === 'customers') {
-                $id = Db::insert('INSERT INTO customers (name, phone, address, price_group, created_at, updated_at) VALUES (?,?,?,?,?,?)', [$f['name'], $f['phone'], $f['address'], $f['price_group'], $now, $now]);
+                $id = Db::insert('INSERT INTO customers (name, phone, address, price_group, credit_limit, created_at, updated_at) VALUES (?,?,?,?,?,?,?)', [$f['name'], $f['phone'], $f['address'], $f['price_group'], $f['credit_limit'], $now, $now]);
             } else {
                 $id = Db::insert('INSERT INTO suppliers (name, phone, address, created_at, updated_at) VALUES (?,?,?,?,?)', [$f['name'], $f['phone'], $f['address'], $now, $now]);
             }
@@ -234,7 +235,7 @@ final class MasterService
     {
         self::assertParty($table);
         if ($table === 'customers') {
-            self::requireCustomerWrite($actor, false);
+            self::requireCustomerWrite($actor, false, $in);
         } else {
             Permissions::require($actor, 'supplier.manage');
         }
@@ -244,7 +245,7 @@ final class MasterService
                 throw new DomainError('Data tidak ditemukan.');
             }
             $f = self::partyFields($table, $in, $old);
-            $cols = $table === 'customers' ? ['name', 'phone', 'address', 'price_group'] : ['name', 'phone', 'address'];
+            $cols = $table === 'customers' ? ['name', 'phone', 'address', 'price_group', 'credit_limit'] : ['name', 'phone', 'address'];
             $before = [];
             $after = [];
             foreach ($cols as $c) {
@@ -301,12 +302,16 @@ final class MasterService
     }
 
     /** Kasir boleh membuat pelanggan hanya bila Pemilik mengaktifkan pengaturan cashier_add_customer. */
-    private static function requireCustomerWrite(array $actor, bool $creating): void
+    private static function requireCustomerWrite(array $actor, bool $creating, array $in = []): void
     {
         if (($actor['role'] ?? '') === 'owner') {
             return;
         }
         if ($creating && Settings::bool('cashier_add_customer', false) && Permissions::can($actor, 'sale.create')) {
+            // kasir hanya mengisi data dasar: nama, telepon, alamat
+            if ((isset($in['price_group']) && $in['price_group'] !== 'umum') || (isset($in['credit_limit']) && $in['credit_limit'] !== '')) {
+                throw new ForbiddenError('Grup harga dan batas bon hanya dapat diatur oleh Pemilik. Kasir hanya mengisi nama, telepon, dan alamat.');
+            }
             return;
         }
         throw new ForbiddenError('Hanya Pemilik yang dapat mengelola data pelanggan.');
@@ -331,6 +336,20 @@ final class MasterService
                 throw new DomainError('Grup harga harus salah satu dari: ' . implode(', ', self::GROUPS) . '.');
             }
             $f['price_group'] = $g;
+            if (array_key_exists('credit_limit', $in)) {
+                $cl = $in['credit_limit'];
+                if ($cl === null || $cl === '') {
+                    $f['credit_limit'] = null;
+                } else {
+                    $cl = Num::money($cl, 'Batas bon');
+                    if ($cl <= 0) {
+                        throw new DomainError('Batas bon harus lebih dari 0 (kosongkan untuk tanpa batas).');
+                    }
+                    $f['credit_limit'] = $cl;
+                }
+            } else {
+                $f['credit_limit'] = $old['credit_limit'] ?? null;
+            }
         }
         return $f;
     }

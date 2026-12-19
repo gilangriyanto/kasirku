@@ -57,7 +57,13 @@ Kunci pengaturan (diubah Pemilik lewat `POST settings`, tercatat sebelum/sesudah
 
 - **Satuan dasar produk terkunci** setelah produk punya riwayat stok (mengubahnya diam-diam akan membuat angka stok berarti lain). Konversi satuan jual (roll, dus) boleh diubah kapan saja: stok dan riwayat selalu dalam satuan dasar.
 - **Harga beli 0 diperbolehkan** (belum diketahui); harga jual wajib > 0. Laba produk dengan HPP 0 akan tampak besar di laporan sampai ada pembelian.
-- **Grup harga pelanggan** (umum / teknisi / kontraktor) baru DISIMPAN; belum mengubah harga di kasir. **USULAN, perlu keputusan:** harga per grup per produk (kolom tambahan) atau diskon persen per grup?
+- **Grup harga pelanggan** (umum / teknisi / kontraktor): diskon persen per grup, diatur Pemilik di Pengaturan (group_discount_<grup>, awal 0%). Bila diskon grup dan harga grosir sama-sama berlaku, dipakai harga TERENDAH (tidak ditumpuk). Diskon grup otomatis tidak dihitung ke batas diskon kasir; struk menampilkan potongannya (sale_items.list_price/price_source/group_discount).
 - **Kasir menambah pelanggan**: pengaturan `cashier_add_customer` (awal: mati). Mengubah/menonaktifkan pelanggan tetap hanya Pemilik.
 - Kategori/satuan/pelanggan/supplier yang sudah punya data terkait tidak bisa dihapus, hanya dinonaktifkan; yang kosong boleh dihapus (tercatat di audit).
 - Pembelian dalam satuan jual (mis. beli per dus) belum didukung; pembelian tetap dalam satuan dasar.
+
+## Batas bon (Langkah 2B2)
+
+- **Batas bon per pelanggan** (customers.credit_limit, kosong = tanpa batas), diatur Pemilik. Penjualan bon yang membuat saldo melewati batas: kasir butuh PIN Pemilik (aksi credit, tercatat di audit); Pemilik langsung lolos, tercatat credit_override_owner. Saldo dibaca dengan locking read setelah baris pelanggan dikunci, sehingga dua kasir bersamaan tidak bisa sama-sama lolos.
+- **Pelanggan dengan bon lewat jatuh tempo**: pengaturan on_overdue_policy = warn (awal: tetap boleh, dengan peringatan) / lock (kasir ditolak, Pemilik boleh dengan peringatan) / pin (butuh PIN Pemilik).
+- Harga beli 0: laporan laba menandai produk itu "HPP belum diketahui" dan menampilkan jumlahnya terpisah (dikerjakan di Bagian C).

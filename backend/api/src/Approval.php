@@ -18,7 +18,7 @@ final class Approval
     public const MAX_FAILS = 5;
     public const WINDOW_SECONDS = 900;
 
-    private const LABEL = ['discount' => 'diskon', 'return' => 'retur', 'void' => 'pembatalan (void) transaksi'];
+    private const LABEL = ['discount' => 'diskon', 'return' => 'retur', 'void' => 'pembatalan (void) transaksi', 'credit' => 'penjualan bon yang melewati batas bon atau pelanggan lewat jatuh tempo'];
 
     public static function mode(string $action): string
     {
@@ -47,7 +47,7 @@ final class Approval
      * atau null bila tidak perlu persetujuan (Pemilik sendiri / pengaturan "free").
      * Lempar PinRequiredError bila PIN kosong/salah, ForbiddenError bila tindakan dimatikan untuk kasir.
      */
-    public static function authorize(array $actor, string $action, ?string $pin, string $entity, int|string $entityId, array $detail = []): ?array
+    public static function authorize(array $actor, string $action, ?string $pin, string $entity, int|string $entityId, array $detail = [], ?string $why = null): ?array
     {
         if (($actor['role'] ?? '') === 'owner') {
             return null;
@@ -62,7 +62,7 @@ final class Approval
         }
         $pin = $pin === null ? '' : trim($pin);
         if ($pin === '') {
-            throw new PinRequiredError('Tindakan ' . $label . ' memerlukan PIN Pemilik. Minta Pemilik memasukkan PIN-nya.', 'pin_required');
+            throw new PinRequiredError('Tindakan ' . $label . ' memerlukan PIN Pemilik. ' . ($why ? $why . ' ' : '') . 'Minta Pemilik memasukkan PIN-nya.', 'pin_required');
         }
 
         $user = 'pin:' . (int) $actor['id'];

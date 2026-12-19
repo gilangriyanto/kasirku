@@ -70,9 +70,12 @@ final class SaleService
             }
 
             $customerId = null;
+            $customer = null;
             if (!empty($in['customer_id'])) {
                 $customerId = (int) $in['customer_id'];
-                if (!Db::one('SELECT id FROM customers WHERE id = ? AND active = 1', [$customerId])) {
+                // bon: kunci baris pelanggan supaya dua penjualan bon bersamaan tidak sama-sama lolos batas bon
+                $customer = Db::one('SELECT id, name, price_group, credit_limit FROM customers WHERE id = ? AND active = 1' . ($method === 'bon' ? ' FOR UPDATE' : ''), [$customerId]);
+                if (!$customer) {
                     throw new DomainError('Pelanggan tidak ditemukan.');
                 }
             }
@@ -82,6 +85,7 @@ final class SaleService
 
             $ids = array_keys($want);
             sort($ids);
+            $groupBp = Pricing::groupBp($customer['price_group'] ?? null);
             $products = Db::lockProducts($ids);
             $lines = [];
             $subtotal = 0;
@@ -98,12 +102,10 @@ final class SaleService
                 if ($q > Num::milli($p['stock'])) {
                     throw new DomainError('Stok ' . $p['name'] . ' tidak mencukupi.');
                 }
-                $tier = Db::one(
-                    'SELECT price FROM price_tiers WHERE product_id = ? AND min_qty <= ? ORDER BY min_qty DESC LIMIT 1',
-                    [$pid, Num::str($q)]
-                );
-                $price = $tier ? (int) $tier['price'] : (int) $p['price'];
+                $pr = Pricing::unitPrice($p, $q, $groupBp);
+                $price = $pr['price'];
                 $gross = Num::line($price, $q);
+                $groupDisc = $pr['source'] === 'group' ? Num::line($pr['list'], $q) - $gross : 0;
                 $d = $want[$pid]['d'];
                 if ($d > $gross) {
                     throw new DomainError('Diskon melebihi harga produk.');
@@ -111,7 +113,7 @@ final class SaleService
                 $net = $gross - $d;
                 $subtotal += $net;
                 $grossSum += $gross;
-                $lines[] = ['p' => $p, 'q' => $q, 'price' => $price, 'd' => $d, 'net' => $net, 'unit' => $want[$pid]['unit'] ?? null];
+                $lines[] = ['p' => $p, 'q' => $q, 'price' => $price, 'd' => $d, 'net' => $net, 'unit' => $want[$pid]['unit'] ?? null, 'list' => $pr['list'], 'source' => $pr['source'], 'gdisc' => $groupDisc];
             }
 
             // Diskon transaksi
@@ -165,16 +167,53 @@ final class SaleService
             }
             $change = $method === 'cash' ? $received - $total : 0;
 
+            // Batas bon & bon lewat jatuh tempo (pengaturan Pemilik). Kasir butuh PIN Pemilik untuk melewati.
+            $warnings = [];
+            $creditNeeds = [];
+            if ($method === 'bon') {
+                $balance = DebtService::customerBalance($customerId, true);
+                if ($customer['credit_limit'] !== null && $balance + $total > (int) $customer['credit_limit']) {
+                    $creditNeeds[] = 'Saldo bon ' . $customer['name'] . ' Rp' . number_format($balance, 0, ',', '.') . ' + transaksi ini Rp' . number_format($total, 0, ',', '.')
+                        . ' melebihi batas bon Rp' . number_format((int) $customer['credit_limit'], 0, ',', '.') . '.';
+                }
+                $od = Db::one(
+                    "SELECT COUNT(*) c, MIN(due_date) d FROM sales WHERE customer_id = ? AND method = 'bon' AND status = 'completed' AND due_date < ? AND total - returned_total - paid_total > 0 FOR UPDATE",
+                    [$customerId, Clock::today()]
+                );
+                if ((int) $od['c'] > 0) {
+                    $msg = $customer['name'] . ' punya ' . $od['c'] . ' bon lewat jatuh tempo (tertua ' . $od['d'] . ').';
+                    $policy = Settings::str('bon_overdue_policy', 'warn');
+                    if ($policy === 'warn' || $isOwner && $policy === 'block') {
+                        $warnings[] = $msg;
+                    } elseif ($policy === 'block') {
+                        throw new DomainError($msg . ' Penjualan bon baru diblokir sampai bon lama dibayar.');
+                    } else {
+                        $creditNeeds[] = $msg;
+                    }
+                }
+            }
+            $creditApprover = null;
+            $creditOverride = false;
+            if ($creditNeeds) {
+                if ($isOwner) {
+                    $creditOverride = true;
+                    $warnings = array_merge($warnings, $creditNeeds);
+                } else {
+                    $creditApprover = Approval::authorize($actor, 'credit', isset($in['owner_pin']) ? (string) $in['owner_pin'] : null, 'sale', 'baru', ['reasons' => $creditNeeds], implode(' ', $creditNeeds));
+                }
+            }
+
             $now = Db::now();
             $invoice = Counter::number('INV');
             $due = $method === 'bon' ? Clock::now()->modify('+' . max(0, Settings::int('bon_due_days', 14)) . ' days')->format('Y-m-d') : null;
             $saleId = Db::insert(
-                'INSERT INTO sales (invoice_no, sold_at, cashier_id, cashier_name, customer_id, shift_id, method, subtotal, discount, tax, rounding, total, received, change_amount, due_date, note)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO sales (invoice_no, sold_at, cashier_id, cashier_name, customer_id, shift_id, method, subtotal, discount, tax, rounding, total, received, change_amount, due_date, note, price_group)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 [
                     $invoice, $now, $actor['id'], $actor['name'], $customerId, $shift['id'] ?? null, $method,
                     $subtotal, $reduction, $tax, $rounding, $total, $received, $change, $due,
                     substr(trim((string) ($in['note'] ?? '')), 0, 255),
+                    $groupBp > 0 ? $customer['price_group'] : null,
                 ]
             );
 
@@ -188,11 +227,11 @@ final class SaleService
                 $cumPaid = $target;
                 $p = $l['p'];
                 Db::insert(
-                    'INSERT INTO sale_items (sale_id, product_id, product_code, product_name, qty, unit_price, unit_cost, discount, line_total, unit_name, sold_unit, sold_unit_qty, paid_line)
-                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    'INSERT INTO sale_items (sale_id, product_id, product_code, product_name, qty, unit_price, unit_cost, discount, line_total, unit_name, sold_unit, sold_unit_qty, list_price, price_source, group_discount, paid_line)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                     [$saleId, $p['id'], $p['code'], $p['name'], Num::str($l['q']), $l['price'], $p['cost'], $l['d'], $l['net'],
                         $p['unit_id'] ? (Db::one('SELECT name FROM units WHERE id = ?', [$p['unit_id']])['name'] ?? null) : null,
-                        $l['unit']['name'] ?? null, $l['unit']['qty'] ?? null, $paidLine]
+                        $l['unit']['name'] ?? null, $l['unit']['qty'] ?? null, $l['list'], $l['source'], $l['gdisc'], $paidLine]
                 );
                 Db::run('UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ?', [Num::str($l['q']), $now, $p['id']]);
                 Db::run(
@@ -207,8 +246,16 @@ final class SaleService
             if ($approvedBy !== null) {
                 Approval::record($actor, $approvedBy, 'discount', 'sale', $saleId, ['invoice' => $invoice, 'discount' => $totalDiscount, 'gross' => $grossSum]);
             }
+            if ($creditApprover !== null) {
+                Approval::record($actor, $creditApprover, 'credit', 'sale', $saleId, ['invoice' => $invoice, 'reasons' => $creditNeeds]);
+            }
+            if ($creditOverride) {
+                Audit::log($actor, 'credit_override_owner', 'sale', $saleId, null, ['invoice' => $invoice, 'reasons' => $creditNeeds]);
+            }
             Audit::log($actor, 'sale_create', 'sale', $saleId, null, ['invoice' => $invoice, 'total' => $total, 'method' => $method]);
-            return self::get($saleId);
+            $out = self::get($saleId);
+            $out['warnings'] = $warnings;
+            return $out;
         });
     }
 
@@ -219,6 +266,7 @@ final class SaleService
             return null;
         }
         $s['items'] = Db::all('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id', [$id]);
+        $s['group_discount_total'] = array_sum(array_map(fn($i) => (int) $i['group_discount'], $s['items']));
         return $s;
     }
 
