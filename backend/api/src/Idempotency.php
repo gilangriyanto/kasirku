@@ -15,7 +15,6 @@ namespace Kasirku;
  */
 final class Idempotency
 {
-    private const KEEP_DAYS = 7;
 
     public static function validKey(string $key): bool
     {
@@ -60,9 +59,6 @@ final class Idempotency
                     );
                     return [200, $body, false];
                 });
-                if (random_int(1, 100) === 1) {
-                    self::cleanup();
-                }
                 return $out;
             } catch (IdempotencyDuplicate $e) {
                 // Sudah ada (committed): ambil hasilnya. Kalau barisnya hilang (yang pertama gagal), coba klaim lagi.
@@ -84,10 +80,5 @@ final class Idempotency
             }
         }
         throw new ConflictError('Permintaan yang sama sedang diproses. Tunggu beberapa detik, lalu kirim ulang dengan kunci yang sama.');
-    }
-
-    private static function cleanup(): void
-    {
-        Db::run('DELETE FROM idempotency_keys WHERE created_at < ?', [Clock::now()->modify('-' . self::KEEP_DAYS . ' days')->format('Y-m-d H:i:s')]);
     }
 }

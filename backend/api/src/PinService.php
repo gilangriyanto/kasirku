@@ -24,14 +24,16 @@ final class PinService
 
     public static function assertValid(string $pin): void
     {
-        if (!preg_match('/^\d{4,8}$/', $pin)) {
-            throw new DomainError('PIN harus 4 sampai 8 angka.');
+        if (!preg_match('/^\d{6}$/', $pin)) {
+            throw new DomainError('PIN harus 6 angka.');
         }
         $weak = preg_match('/^(\d)\1+$/', $pin)
-            || str_contains('0123456789', $pin)
-            || str_contains('9876543210', $pin);
+            || preg_match('/^(\d{2})\1\1$/', $pin)
+            || preg_match('/^(\d{3})\1$/', $pin)
+            || str_contains('01234567890', $pin)
+            || str_contains('09876543210', $pin);
         if ($weak) {
-            throw new DomainError('PIN terlalu mudah ditebak (misalnya 1234 atau 0000). Pilih PIN lain.');
+            throw new DomainError('PIN terlalu mudah ditebak (misalnya 123456 atau 000000). Pilih PIN lain.');
         }
     }
 }

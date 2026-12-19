@@ -14,6 +14,7 @@ use Kasirku\ForbiddenError;
 use Kasirku\Permissions;
 use Kasirku\PurchaseService;
 use Kasirku\SaleService;
+use Kasirku\Maintenance;
 use Kasirku\PinRequiredError;
 use Kasirku\PinService;
 use Kasirku\Settings;
@@ -188,6 +189,7 @@ try {
     }
 
     // Semua operasi yang mengubah data wajib punya Idempotency-Key (kecuali auth/*, ditangani di atas).
+    Maintenance::maybeRun();
     $key = trim((string) ($_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? ''));
     if ($key === '') {
         respond(400, [

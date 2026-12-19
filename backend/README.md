@@ -84,3 +84,15 @@ Akun dengan password sementara hanya bisa mengakses `auth/me` dan `auth/password
 - Buku kas append-only: tidak ada edit/hapus, hanya entri koreksi pembalik.
 - Saldo bon/hutang dihitung dari faktur terbuka, tidak disimpan sebagai angka terpisah.
 - Perubahan skema berikutnya: tambahkan file `backend/database/migrations/NNN_nama.sql`, jangan edit `schema.sql` yang sudah dipakai di produksi.
+
+## Pembersihan berkala
+
+Data sementara (idempotency key > 7 hari, sesi kedaluwarsa, catatan percobaan login/PIN > 1 hari) dibersihkan **otomatis**: paling sering sekali per jam, dipicu request POST biasa. Tidak perlu cron.
+
+Kalau hosting punya cron, boleh menambah (cPanel > Cron Jobs, tiap jam):
+
+```text
+/usr/local/bin/php /home/USERNAME/kasirku/backend/tools/maintenance.php
+```
+
+Hasilnya sama; aman dijalankan bersamaan dengan pembersihan otomatis.

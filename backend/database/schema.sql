@@ -24,7 +24,8 @@ INSERT INTO settings (k, v) VALUES
   ('bon_due_days', '30'),
   ('cashier_max_discount_pct', '0'),
   ('cashier_return', 'pin'),
-  ('cashier_void', 'pin');
+  ('cashier_void', 'pin'),
+  ('maintenance_at', '2000-01-01 00:00:00');
 
 CREATE TABLE users (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

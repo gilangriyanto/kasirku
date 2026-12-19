@@ -48,7 +48,7 @@ Kunci pengaturan (diubah Pemilik lewat `POST settings`, tercatat sebelum/sesudah
 | `cashier_return` | `pin` (butuh PIN Pemilik) / `off` (kasir tidak boleh) / `free` (bebas) | pin |
 | `cashier_void` | `pin` / `off` / `free` | pin |
 
-- PIN Pemilik: 4-8 angka, tolak PIN mudah ditebak (0000, 1234, dst.), disimpan ter-hash (`users.pin_hash`), diatur lewat `POST auth/pin` (butuh password). Kasir mengirim `owner_pin` bersama permintaan (penjualan dengan diskon, retur, void).
+- PIN Pemilik: **tepat 6 angka** (keputusan pemilik proyek), tolak PIN mudah ditebak (000000, 123456, 121212, 123123, dst.), disimpan ter-hash (`users.pin_hash`), diatur lewat `POST auth/pin` (butuh password). Kasir mengirim `owner_pin` bersama permintaan (penjualan dengan diskon, retur, void).
 - PIN salah: maksimal 5 kali per 15 menit per kasir (jejaknya tetap tersimpan walau transaksi dibatalkan), lalu terkunci. Setiap PIN salah dan setiap pemakaian PIN berhasil tercatat di audit_log (kasir, Pemilik penyetuju, jenis tindakan, transaksi).
 - Diskon di atas batas selalu lewat PIN (tidak ada mode `free` untuk diskon).
-- **Risiko yang diakui:** PIN 4 angka punya 10.000 kemungkinan; dengan batas 5 percobaan/15 menit per kasir, menebak butuh berhari-hari dan meninggalkan jejak audit. Sarankan PIN 6 angka.
+- PIN 6 angka = 1.000.000 kemungkinan; dengan batas 5 percobaan/15 menit per kasir, menebak praktis mustahil.

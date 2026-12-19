@@ -557,7 +557,7 @@ t('PIN: hanya Pemilik, butuh password, PIN lemah ditolak, tersimpan ter-hash', f
     [$o, $c] = fixtures();
     throws(ForbiddenError::class, fn() => \Kasirku\PinService::set($c, PASSWORD, '482913'), 'Pemilik');
     throws(DomainError::class, fn() => \Kasirku\PinService::set($o, 'salah', '482913'), 'Password');
-    foreach (['1234', '0000', '9999', '4321', '12', '123456789', 'abcd', '48 29'] as $weak) {
+    foreach (['1234', '0000', '999999', '654321', '123456', '121212', '123123', '12345', '1234567', 'abcdef', '482 91'] as $weak) {
         throws(DomainError::class, fn() => \Kasirku\PinService::set($o, PASSWORD, $weak));
     }
     \Kasirku\PinService::set($o, PASSWORD, '482913');
@@ -875,6 +875,30 @@ t('Sesi login memakai jam WIB: masih berlaku sebelum 12 jam, kedaluwarsa sesudah
     });
     atWib('2026-12-20T18:01:00+07:00', function () use ($token) {
         eq(Auth::userFromToken($token), null, 'kedaluwarsa 18.01');
+    });
+});
+
+// ---------- Pembersihan berkala ----------
+
+t('Pembersihan: idempotency key > 7 hari, sesi kedaluwarsa, percobaan lama dihapus; yang baru tetap; maksimal 1x per jam', function () {
+    [$o, $c] = fixtures();
+    atWib('2026-12-20T10:00:00+07:00', function () use ($o) {
+        $ins = fn($k, $at) => Db::run('INSERT INTO idempotency_keys (user_id, idem_key, fingerprint, created_at) VALUES (1,?,?,?)', [$k, str_repeat('a', 64), $at]);
+        $ins('kunci-lama-0001', '2026-12-12 09:59:00');   // 7 hari + 1 menit
+        $ins('kunci-baru-0001', '2026-12-13 10:01:00');   // 6 hari 23 jam
+        Db::run("INSERT INTO sessions (id_hash, user_id, csrf, created_at, last_seen, expires_at) VALUES (?,1,'x','2026-12-19 00:00:00','2026-12-19 00:00:00','2026-12-19 12:00:00')", [str_repeat('b', 64)]);
+        Db::run("INSERT INTO login_attempts (username, ip, created_at) VALUES ('x','1.1.1.1','2026-12-18 00:00:00'), ('y','1.1.1.1','2026-12-20 09:50:00')");
+        eq(\Kasirku\Maintenance::maybeRun(), true, 'jalan pertama kali');
+        eq(array_column(Db::all('SELECT idem_key FROM idempotency_keys'), 'idem_key'), ['kunci-baru-0001'], 'hanya yang lama dihapus');
+        eq(count_of('sessions'), 0, 'sesi kedaluwarsa dihapus');
+        eq(count_of('login_attempts'), 1, 'percobaan lama dihapus');
+        $ins('kunci-lama-0002', '2026-12-01 00:00:00');
+        eq(\Kasirku\Maintenance::maybeRun(), false, 'belum satu jam: tidak jalan');
+        eq(count_of('idempotency_keys'), 2, 'tidak ada pembersihan berulang');
+    });
+    atWib('2026-12-20T11:01:00+07:00', function () {
+        eq(\Kasirku\Maintenance::maybeRun(), true, 'sudah lewat satu jam');
+        eq(count_of('idempotency_keys'), 0, 'kunci lama kedua dan kunci yang kini genap 7 hari lebih ikut dihapus');
     });
 });
 
