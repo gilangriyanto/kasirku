@@ -95,7 +95,7 @@ final class Counter
 
     public static function number(string $prefix): string
     {
-        $key = $prefix . '-' . date('Ymd');
+        $key = $prefix . '-' . Clock::now()->format('Ymd');
         return $key . '-' . str_pad((string) self::next($key), 4, '0', STR_PAD_LEFT);
     }
 }

@@ -2,6 +2,17 @@
 
 > Baca file ini dulu di awal setiap sesi.
 
+## Langkah 2 - Bagian A: keamanan transaksi (selesai, menunggu konfirmasi untuk Bagian B)
+
+- [x] A1 Idempotency key untuk semua POST non-auth (`Idempotency-Key`, tabel `idempotency_keys`): kirim ulang = satu catatan + respons sama; permintaan kedua saat yang pertama masih diproses menunggu lalu menerima respons yang sama; gagal = kunci ikut rollback.
+- [x] A2 Tes dua kasir bersamaan SUNGGUHAN: proses PHP paralel (`backend/tests/worker.php` via `proc_open`). Stok tinggal 1 + 6 proses = satu berhasil, stok 0; 8 proses membuat faktur bersamaan = nomor unik, berurutan 1..8, kas konsisten. Mutasi (mematikan `FOR UPDATE`) terdeteksi.
+- [x] A3 PIN Pemilik + pengaturan izin (`cashier_max_discount_pct`, `cashier_return`, `cashier_void`; lihat DECISIONS.md). PIN ter-hash, salah PIN dibatasi 5x/15 menit per kasir, audit kasir + penyetuju. Aturan hard-coded "Pemilik saja" diganti.
+- [x] A4 Void transaksi (`POST sales/{id}/void`): alasan wajib, stok dan kas dibalik, tidak dihapus, tidak bisa dua kali (juga saat bersamaan), shift tertutup = hanya Pemilik + audit khusus.
+- [x] A5 Tes jam 06.00 WIB / 00.30 / 23.59 / pergantian hari dengan PHP berzona UTC; semua `date()/time()` bisnis diganti `Clock` (WIB).
+
+Hasil verifikasi akhir Bagian A: lihat laporan di akhir sesi (tes backend 45/45 di PHP 8.6.1 dan 8.1.31).
+
+Belum dikerjakan (Bagian B dst.): endpoint CRUD (produk, pelanggan, supplier, pengguna, laporan), UI PIN/void, penyambungan frontend.
 ## Langkah 1 — Fondasi dan verifikasi Fase 0 ✅ (selesai, menunggu konfirmasi pemilik proyek untuk Langkah 2)
 
 - [x] 1A Cek lingkungan; repo Git diinisialisasi (branch kerja `produksi`).
@@ -25,8 +36,7 @@ Sanity check kualitas tes: dua mutasi keuangan sengaja dimasukkan (retur bon, ur
 ### Yang belum terbukti
 
 - **MySQL 5.7 dan MariaDB 10.3 belum diuji langsung** (hanya MariaDB 10.11). Kompatibilitas SQL baru ditinjau secara statis: tidak ada fitur di atas versi itu; `CHECK` diabaikan di MySQL 5.7 (validasi tetap ada di kode aplikasi).
-- **Dua kasir benar-benar bersamaan** (race) belum diuji; baru memakai row lock + transaksi. Ini UJI-TOKO #4.
-- Idempotency key **belum ada** (lihat risiko).
+- Dua kasir bersamaan: SUDAH diuji dengan proses paralel (A2), tetapi di MariaDB 10.11 saja; belum di MySQL 5.7/MariaDB 10.3 dan belum di hosting sungguhan.
 - Hosting sungguhan (cPanel, LiteSpeed, versi PHP-nya) belum dicoba.
 
 ### Status poin audit
@@ -35,13 +45,13 @@ Sanity check kualitas tes: dua mutasi keuangan sengaja dimasukkan (retur bon, ur
 |---|---|---|---|
 | 1 | Pelanggan baru ngebon langsung "Lewat Tempo" / Invalid Date | **Sebagian** | Server mengisi jatuh tempo otomatis (30 hari, sesuai DECISIONS) — tes "uang kurang ditolak; bon wajib pelanggan; bon tidak masuk kas". Tampilan status belum ada (API daftar pelanggan dan frontend belum). |
 | 2 | Label "Produk Terlaris 30 hari" salah | **Belum** | Laporan belum dibuat (Langkah 2). |
-| 3 | Zona waktu UTC | **Sebagian** | Server `Asia/Jakarta` (PHP + sesi DB +07:00). Belum ada tes yang menguji jam 06.00 WIB (UJI-TOKO #10; butuh laporan). |
+| 3 | Zona waktu UTC | **Tertutup** | Tes "Jam 06.00 WIB", "Jam 00.30 WIB dan pergantian hari", "Sesi login memakai jam WIB" dengan PHP berzona UTC; semua waktu lewat `Clock`. |
 | 4 | Hapus produk di transaksi ditahan → crash | **Sebagian** | Skema soft delete (`active`); checkout menolak produk nonaktif — tes "produk nonaktif tidak bisa dijual". Endpoint nonaktifkan produk dan transaksi ditahan belum ada. |
 | 5 | Keranjang hilang saat pindah halaman | **Belum** | Frontend (Langkah 3). |
 | 6 | Bayar hutang tidak per faktur | **Tertutup** | Tes "pembayaran bon dialokasikan ke faktur tertua…" dan "pembayaran hutang supplier…". |
 | 7 | Kas bisa diedit/dihapus | **Tertutup** (tingkat aplikasi) | Tes "kas: koreksi lewat entri pembalik…". Tidak ada endpoint edit/hapus; belum ada trigger di database. |
 | 8 | Shift tidak diwajibkan | **Tertutup** | Tes "shift wajib aktif…", "shift: uang seharusnya…"; smoke HTTP. Pengaturan `require_shift` baru ada di DB (UI/endpoint ubah di Langkah 2). |
-| 9 | Nomor faktur acak | **Sebagian** | Format `INV-YYYYMMDD-0001` berurutan (tes penjualan tunai). Tidak ganda/loncat saat dua kasir bersamaan belum diuji. |
+| 9 | Nomor faktur acak | **Tertutup** | Format `INV-YYYYMMDD-0001` berurutan; tes race 8 proses paralel = unik, berurutan, tanpa loncat. |
 | 10 | Pembulatan diskon persen / tanpa pembulatan | **Tertutup** | Tes "PPN dan pembulatan…" (alokasi per baris selalu = total). |
 | 11 | Opname menimpa penjualan | **Tertutup** | Tes "opname: draft tidak mengubah stok; final memakai selisih…". |
 | 12 | HPP terakhir; retur bon yang sudah dibayar sebagian | **Tertutup** | Tes "pembelian: HPP rata-rata…", "retur penjualan bon…". Retur pembelian belum mengembalikan HPP lama (diterima). |
@@ -49,14 +59,14 @@ Sanity check kualitas tes: dua mutasi keuangan sengaja dimasukkan (retur bon, ur
 
 ### Risiko / catatan penting
 
-1. **Tombol bayar ditekan dua kali = transaksi ganda** (belum ada idempotency key). Wajib di Langkah 2 sebelum frontend disambungkan.
-2. **Hak diskon/retur masih hard-coded "Pemilik saja"** (`Permissions`), belum sesuai keputusan (PIN Pemilik, batas diskon kasir). Void belum ada.
+1. ~~Tombol bayar ditekan dua kali = transaksi ganda~~ **Tertutup di A1** (frontend wajib mengirim `Idempotency-Key` yang SAMA saat mengulang transaksi yang sama, dan kunci baru untuk transaksi baru).
+2. ~~Hak diskon/retur hard-coded~~ **Tertutup di A3/A4** (PIN Pemilik + pengaturan, void ada). Risiko tersisa: PIN 4 angka (lihat DECISIONS.md); sarankan 6 angka.
 3. Identitas Git repo ini memakai nama generik `KasirKu Dev <dev@kasirku.invalid>` agar email pribadi tidak terpublikasi. Ganti dengan `git config user.name/user.email` bila mau.
 4. Frontend masih prototipe demo (localStorage); jangan dipakai di toko sebelum Langkah 3.
 
 ## Menunggu keputusan pemilik proyek
 
-1. **Lockfile npm:** repo memakai `bun.lock`, sedangkan seluruh perintah memakai npm. Usul: pakai `package-lock.json` dan hapus `bun.lock`. (Instalasi saat ini `--no-package-lock`.)
-2. **Remote GitHub kosong:** `origin` tidak punya branch apa pun, termasuk `main`. Push pertama `produksi` akan membuatnya; branch `main` demo Lovable tidak ada di remote.
+1. ~~Lockfile npm~~ diputuskan: npm (selesai).
+2. ~~Remote GitHub kosong~~ `produksi` sudah di-push; `main` tidak disentuh.
 3. Jawaban "Pertanyaan untuk client" di `docs/DECISIONS.md`.
-4. Konfirmasi memulai Langkah 2.
+4. Konfirmasi memulai Langkah 2 Bagian B (endpoint CRUD).

@@ -25,7 +25,7 @@ final class Auth
     {
         $username = trim($username);
         $ip = self::ip();
-        $since = date('Y-m-d H:i:s', time() - 900);
+        $since = Clock::now()->modify('-900 seconds')->format('Y-m-d H:i:s');
         $pair = (int) Db::one('SELECT COUNT(*) c FROM login_attempts WHERE created_at >= ? AND username = ? AND ip = ?', [$since, $username, $ip])['c'];
         $byIp = (int) Db::one('SELECT COUNT(*) c FROM login_attempts WHERE created_at >= ? AND ip = ?', [$since, $ip])['c'];
         if ($pair >= self::MAX_PAIR_FAILS || $byIp >= self::MAX_IP_FAILS) {
@@ -49,7 +49,7 @@ final class Auth
             'INSERT INTO sessions (id_hash, user_id, csrf, created_at, last_seen, expires_at, ip, ua) VALUES (?,?,?,?,?,?,?,?)',
             [
                 hash('sha256', $token), $user['id'], $csrf, $now, $now,
-                date('Y-m-d H:i:s', time() + self::TTL), $ip, substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255),
+                Clock::now()->modify('+' . self::TTL . ' seconds')->format('Y-m-d H:i:s'), $ip, substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255),
             ]
         );
         if (random_int(1, 50) === 1) {

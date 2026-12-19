@@ -150,7 +150,7 @@ final class SaleService
 
             $now = Db::now();
             $invoice = Counter::number('INV');
-            $due = $method === 'bon' ? date('Y-m-d', strtotime('+' . max(0, Settings::int('bon_due_days', 14)) . ' days')) : null;
+            $due = $method === 'bon' ? Clock::now()->modify('+' . max(0, Settings::int('bon_due_days', 14)) . ' days')->format('Y-m-d') : null;
             $saleId = Db::insert(
                 'INSERT INTO sales (invoice_no, sold_at, cashier_id, cashier_name, customer_id, shift_id, method, subtotal, discount, tax, rounding, total, received, change_amount, due_date, note)
                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',

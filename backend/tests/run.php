@@ -812,6 +812,72 @@ t('Race: dua permintaan void bersamaan -> hanya satu yang berhasil, stok & kas t
     eq(drawer(1) + drawer(2), 0, 'kas keluar sekali');
 });
 
+// ---------- Zona waktu WIB (Langkah 2A-5, audit #3) ----------
+
+function atWib(string $iso, callable $fn): void
+{
+    $tz = date_default_timezone_get();
+    date_default_timezone_set('UTC'); // simulasi server hosting berzona UTC
+    \Kasirku\Clock::freeze($iso);
+    try {
+        $fn();
+    } finally {
+        \Kasirku\Clock::freeze(null);
+        date_default_timezone_set($tz);
+    }
+}
+
+t('Jam 06.00 WIB (23.00 UTC hari sebelumnya): faktur, waktu jual, jatuh tempo bon, shift memakai tanggal WIB', function () {
+    [$o, $c] = fixtures();
+    atWib('2026-12-20T06:00:00+07:00', function () use ($o, $c) {
+        eq(date('Y-m-d H:i', time()), gmdate('Y-m-d H:i', time()), 'PHP memang berzona UTC di tes ini');
+        withShifts($o, $c);
+        $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+        eq($s['invoice_no'], 'INV-20261220-0001', 'nomor faktur tanggal 20 (WIB), bukan 19 (UTC)');
+        eq($s['sold_at'], '2026-12-20 06:00:00', 'waktu jual WIB');
+        $b = SaleService::checkout($c, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 1)]]);
+        eq($b['invoice_no'], 'INV-20261220-0002', 'urutan lanjut');
+        eq($b['due_date'], '2027-01-19', 'jatuh tempo 30 hari dari 20 Des WIB');
+        eq(Db::one('SELECT opened_at FROM shifts WHERE id = 2')['opened_at'], '2026-12-20 06:00:00', 'shift dibuka WIB');
+        eq(Db::one('SELECT entry_at FROM cash_entries ORDER BY id LIMIT 1')['entry_at'], '2026-12-20 06:00:00', 'kas WIB');
+        eq(Db::one('SELECT created_at FROM audit_log ORDER BY id DESC LIMIT 1')['created_at'], '2026-12-20 06:00:00', 'audit WIB');
+    });
+});
+
+t('Jam 00.30 WIB dan pergantian hari: nomor faktur mulai 0001 lagi di tanggal baru, 23.59 masih tanggal lama', function () {
+    [$o, $c] = fixtures();
+    atWib('2026-12-20T00:30:00+07:00', function () use ($o, $c) {
+        withShifts($o, $c);
+        $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+        eq($s['invoice_no'], 'INV-20261220-0001', '00.30 WIB = tanggal 20');
+    });
+    atWib('2026-12-20T23:59:59+07:00', function () use ($c) {
+        $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+        eq($s['invoice_no'], 'INV-20261220-0002', '23.59 WIB masih tanggal 20');
+    });
+    atWib('2026-12-21T00:00:00+07:00', function () use ($c) {
+        $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+        eq($s['invoice_no'], 'INV-20261221-0001', 'lewat tengah malam WIB = tanggal 21, urutan mulai lagi');
+    });
+});
+
+t('Sesi login memakai jam WIB: masih berlaku sebelum 12 jam, kedaluwarsa sesudahnya', function () {
+    fixtures();
+    $token = '';
+    atWib('2026-12-20T06:00:00+07:00', function () use (&$token) {
+        Db::run('UPDATE users SET must_change_password = 0 WHERE id = 1');
+        [, $token] = Auth::login('owner', PASSWORD);
+        eq(Db::one('SELECT expires_at FROM sessions')['expires_at'], '2026-12-20 18:00:00', 'kedaluwarsa 12 jam WIB');
+        eq(Auth::userFromToken($token)['username'], 'owner', 'berlaku');
+    });
+    atWib('2026-12-20T17:59:00+07:00', function () use ($token) {
+        eq(Auth::userFromToken($token)['username'], 'owner', 'masih berlaku 17.59');
+    });
+    atWib('2026-12-20T18:01:00+07:00', function () use ($token) {
+        eq(Auth::userFromToken($token), null, 'kedaluwarsa 18.01');
+    });
+});
+
 $failed = 0;
 foreach ($tests as $name => $fn) {
     try {
