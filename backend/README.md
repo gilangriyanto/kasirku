@@ -66,7 +66,7 @@ Akun dengan password sementara hanya bisa mengakses `auth/me` dan `auth/password
 
 | Endpoint | Hak akses |
 |---|---|
-| `POST auth/login` `{username,password}`, `POST auth/logout`, `GET auth/me`, `POST auth/password` `{current,new}`, `POST auth/pin` `{password,pin}` (Pemilik), `POST settings` (Pemilik) | — / login |
+| `POST auth/login` `{username,password}`, `POST auth/logout`, `GET auth/me`, `POST auth/password` `{current,new}`, `POST auth/pin` `{password,pin}` (Pemilik), `POST settings` (Pemilik), `POST sales/{id}/void` `{reason,owner_pin?}` | — / login |
 | `GET products`, `GET settings`, `GET shifts/active`, `GET sales/{id}` | login |
 | `POST shifts/open` `{opening_cash}`, `POST shifts/close` `{counted_cash}` | kasir, pemilik |
 | `POST sales` `{items:[{product_id,qty}], method, received, customer_id, discount_type, discount_value}` | kasir, pemilik (diskon: pemilik) |

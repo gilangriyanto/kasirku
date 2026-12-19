@@ -677,6 +677,141 @@ t('PIN: belum ada PIN yang diatur -> PIN apa pun ditolak', function () {
     eq(reasonOf(fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1, 1000)], 'owner_pin' => '482913'])), 'pin_invalid');
 });
 
+// ---------- Void transaksi (Langkah 2A-4) ----------
+
+function drawer(int $shiftId): int
+{
+    return (int) Db::one("SELECT COALESCE(SUM(CASE direction WHEN 'in' THEN amount ELSE -amount END),0) n FROM cash_entries WHERE shift_id = ?", [$shiftId])['n'];
+}
+
+t('Void tunai: alasan wajib, stok & kas dibalik, transaksi tetap ada, tidak bisa dua kali', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 3), item(1, '2.5')]]);
+    eq(stock(2), 17, 'stok setelah jual');
+    $before = drawer(2);
+    throws(DomainError::class, fn() => SaleService::void($o, (int) $s['id'], '   '), 'Alasan');
+    throws(DomainError::class, fn() => SaleService::void($o, 99999, 'x'), 'tidak ditemukan');
+    $r = SaleService::void($o, (int) $s['id'], 'Salah input barang');
+    eq($r['status'], 'void', 'status');
+    eq(stock(2), 20, 'stok MCB kembali');
+    eq(stock(1), 100, 'stok kabel desimal kembali');
+    eq(count_of('sales'), 1, 'transaksi tidak dihapus');
+    eq(count_of('sale_items'), 2, 'item tidak dihapus');
+    $row = Db::one('SELECT * FROM sales WHERE id = ?', [$s['id']]);
+    eq($row['status'], 'void', 'status void');
+    eq($row['void_reason'], 'Salah input barang', 'alasan tersimpan');
+    eq((int) $row['voided_by'], 1, 'siapa yang membatalkan');
+    eq(drawer(1) - 0, -$s['total'], 'kas keluar masuk ke shift pelaku (Pemilik)');
+    eq(drawer(2), $before, 'entri kas lama tidak diubah (append-only)');
+    eq(drawer(1) + drawer(2), 0, 'total kas bersih nol');
+    eq((int) Db::one("SELECT COUNT(*) c FROM stock_movements WHERE type='sale_void'")['c'], 2, 'mutasi stok void');
+    throws(DomainError::class, fn() => SaleService::void($o, (int) $s['id'], 'lagi'), 'sudah dibatalkan');
+    eq(stock(2), 20, 'stok tidak bertambah dua kali');
+    eq(drawer(1) + drawer(2), 0, 'kas tidak keluar dua kali');
+    $a = audits('sale_void');
+    eq(count($a), 1, 'tercatat di audit');
+    eq(json_decode($a[0]['after_json'], true)['reason'], 'Salah input barang', 'alasan di audit');
+    throws(DomainError::class, fn() => SaleService::returnItem($o, (int) $s['items'][0]['id'], 1), 'tidak dapat diretur');
+});
+
+t('Void setelah retur parsial: hanya sisa yang dibalik, kas tepat', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 3)]]);
+    SaleService::returnItem($o, (int) $s['items'][0]['id'], 1);
+    eq(stock(2), 18, 'setelah retur 1');
+    SaleService::void($o, (int) $s['id'], 'batal sisa');
+    eq(stock(2), 20, 'sisa 2 kembali, total 20 (bukan 21)');
+    eq(drawer(1) + drawer(2), 0, 'kas bersih nol: 75000 masuk, 25000 retur, 50000 void');
+});
+
+t('Void QRIS: stok kembali, laci tidak tersentuh', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $s = SaleService::checkout($c, ['method' => 'qris', 'items' => [item(2, 1)]]);
+    $n = count_of('cash_entries');
+    $r = SaleService::void($o, (int) $s['id'], 'pelanggan batal');
+    eq($r['cash_returned'], 0, 'tidak ada uang keluar dari laci');
+    eq(count_of('cash_entries'), $n, 'tidak ada entri kas baru');
+    eq(stock(2), 20, 'stok kembali');
+});
+
+t('Void bon: piutang hilang, pembayaran tunai yang sudah masuk dikembalikan, bayar bon tidak menyentuhnya lagi', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $s = SaleService::checkout($c, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 2)]]);
+    eq(DebtService::customerBalance(1), 50000, 'piutang awal');
+    DebtService::payCustomer($c, 1, 20000, 'cash');
+    $r = SaleService::void($o, (int) $s['id'], 'salah pelanggan');
+    eq($r['cash_returned'], 20000, 'uang yang sudah dibayar dikembalikan');
+    eq(DebtService::customerBalance(1), 0, 'piutang nol');
+    eq(stock(2), 20, 'stok kembali');
+    throws(DomainError::class, fn() => DebtService::payCustomer($c, 1, 1000, 'cash'), 'melebihi');
+    eq(drawer(1) + drawer(2), 0, 'kas bersih nol');
+});
+
+t('Void oleh kasir: PIN Pemilik (default), tercatat siapa kasir & penyetuju; mode off ditolak', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+    eq(reasonOf(fn() => SaleService::void($c, (int) $s['id'], 'salah')), 'pin_required', 'tanpa PIN');
+    eq(reasonOf(fn() => SaleService::void($c, (int) $s['id'], 'salah', '000999')), 'pin_invalid', 'PIN salah');
+    eq(Db::one('SELECT status FROM sales WHERE id = ?', [$s['id']])['status'], 'completed', 'masih selesai');
+    throws(DomainError::class, fn() => SaleService::void($c, (int) $s['id'], '', '482913'), 'Alasan');
+    SaleService::void($c, (int) $s['id'], 'salah', '482913');
+    eq(stock(2), 20, 'stok kembali');
+    $a = audits('pin_approval');
+    $x = json_decode($a[0]['after_json'], true);
+    eq([$x['action'], $x['approved_by'], $x['cashier_id']], ['void', 1, 2], 'kasir 2 disetujui Pemilik 1');
+    $s2 = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+    \Kasirku\SettingsService::update($o, ['cashier_void' => 'off']);
+    eq(reasonOf(fn() => SaleService::void($c, (int) $s2['id'], 'x', '482913')), 'lain:' . ForbiddenError::class, 'mode off');
+    \Kasirku\SettingsService::update($o, ['cashier_void' => 'free']);
+    SaleService::void($c, (int) $s2['id'], 'bebas');
+    eq(stock(2), 20, 'mode free tanpa PIN');
+});
+
+t('Void setelah shift ditutup: kasir ditolak walau punya PIN; Pemilik boleh dan tercatat khusus', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2)]]);
+    $closed = ShiftService::close($c, 250000);
+    throws(ForbiddenError::class, fn() => SaleService::void($c, (int) $s['id'], 'telat', '482913'), 'sudah ditutup');
+    eq(Db::one('SELECT status FROM sales WHERE id = ?', [$s['id']])['status'], 'completed', 'tetap selesai');
+    eq(count(audits('pin_approval')), 0, 'PIN tidak dipakai');
+    SaleService::void($o, (int) $s['id'], 'koreksi Pemilik');
+    eq(Db::one('SELECT status FROM sales WHERE id = ?', [$s['id']])['status'], 'void', 'Pemilik berhasil');
+    eq(stock(2), 20, 'stok kembali');
+    $a = audits('sale_void_closed_shift');
+    eq(count($a), 1, 'tercatat khusus');
+    eq(json_decode($a[0]['after_json'], true)['shift_was_closed'], true, 'penanda shift sudah ditutup');
+    // shift yang sudah ditutup tidak berubah: kas koreksi masuk ke shift aktif Pemilik
+    eq(drawer((int) $closed['id']), 50000, 'kas shift tertutup tidak berubah (modal tidak dihitung di kas)');
+    eq(drawer(1), -50000, 'koreksi tercatat di shift aktif Pemilik');
+});
+
+t('Race: dua permintaan void bersamaan -> hanya satu yang berhasil, stok & kas tidak ganda', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2)]]);
+    $r = spawnWorkers([
+        ['user_id' => 1, 'void' => (int) $s['id'], 'reason' => 'A'],
+        ['user_id' => 1, 'void' => (int) $s['id'], 'reason' => 'B'],
+        ['user_id' => 1, 'void' => (int) $s['id'], 'reason' => 'C'],
+    ]);
+    eq(count(array_filter($r, fn($x) => $x['ok'])), 1, 'tepat satu berhasil');
+    foreach ($r as $x) {
+        if (!$x['ok'] && stripos($x['error'], 'sudah dibatalkan') === false) {
+            throw new Exception('Penolakan salah: ' . $x['error']);
+        }
+    }
+    eq(stock(2), 20, 'stok kembali sekali');
+    eq(drawer(1) + drawer(2), 0, 'kas keluar sekali');
+});
+
 $failed = 0;
 foreach ($tests as $name => $fn) {
     try {

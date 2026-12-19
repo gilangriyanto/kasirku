@@ -118,6 +118,7 @@ try {
             Permissions::require($u, 'sale.read');
             return SaleService::get((int) $p[0]) ?? throw new DomainError('Transaksi tidak ditemukan.');
         }],
+        ['POST', '#^sales/(\d+)/void$#', fn($u, $p, $b) => SaleService::void($u, (int) $p[0], (string) ($b['reason'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null)],
         ['POST', '#^sales/items/(\d+)/return$#', fn($u, $p, $b) => SaleService::returnItem($u, (int) $p[0], $b['qty'] ?? null, (string) ($b['note'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null)],
 
         ['POST', '#^purchases$#', fn($u, $p, $b) => PurchaseService::create($u, $b)],

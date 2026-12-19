@@ -271,4 +271,89 @@ final class SaleService
             return ['refund' => $refund, 'debt_reduction' => $debtReduction, 'cash_refund' => $cashRefund];
         });
     }
+
+    /**
+     * Batalkan (void) transaksi: alasan wajib, stok dan kas dibalik otomatis, transaksi TIDAK dihapus.
+     * Tidak bisa dua kali. Bila shift asal sudah ditutup, hanya Pemilik yang boleh (dan tercatat khusus).
+     * Kasir mengikuti pengaturan cashier_void (pin / off / free).
+     */
+    public static function void(array $actor, int $saleId, string $reason, ?string $pin = null): array
+    {
+        Permissions::require($actor, 'sale.void');
+        $reason = trim($reason);
+        if ($reason === '') {
+            throw new DomainError('Alasan pembatalan wajib diisi.');
+        }
+        return Db::tx(function () use ($actor, $saleId, $reason, $pin) {
+            $sale = Db::one('SELECT * FROM sales WHERE id = ? FOR UPDATE', [$saleId]);
+            if (!$sale) {
+                throw new DomainError('Transaksi tidak ditemukan.');
+            }
+            if ($sale['status'] === 'void') {
+                throw new DomainError('Transaksi ini sudah dibatalkan sebelumnya.');
+            }
+            $isOwner = ($actor['role'] ?? '') === 'owner';
+            $closedShift = false;
+            if ($sale['shift_id'] !== null) {
+                $sh = Db::one('SELECT status FROM shifts WHERE id = ?', [$sale['shift_id']]);
+                $closedShift = $sh !== null && $sh['status'] === 'closed';
+            }
+            if ($closedShift && !$isOwner) {
+                throw new ForbiddenError('Shift transaksi ini sudah ditutup, jadi tidak bisa dibatalkan oleh kasir. Minta Pemilik membatalkannya.');
+            }
+            $approvedBy = Approval::authorize($actor, 'void', $pin, 'sale', $saleId, ['invoice' => $sale['invoice_no'], 'reason' => $reason]);
+
+            $items = Db::all('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id FOR UPDATE', [$saleId]);
+            $ids = array_map(fn($i) => (int) $i['product_id'], $items);
+            sort($ids);
+            Db::lockProducts(array_values(array_unique($ids)));
+            $now = Db::now();
+
+            $restored = [];
+            foreach ($items as $it) {
+                $back = Num::milli($it['qty']) - Num::milli($it['returned_qty']);
+                if ($back <= 0) {
+                    continue;
+                }
+                Db::run('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', [Num::str($back), $now, $it['product_id']]);
+                Db::run(
+                    "INSERT INTO stock_movements (product_id, qty, type, ref_type, ref_id, note, user_id, created_at) VALUES (?,?, 'sale_void', 'sale', ?, ?, ?, ?)",
+                    [$it['product_id'], Num::str($back), $saleId, $sale['invoice_no'], $actor['id'], $now]
+                );
+                $restored[] = ['product_id' => (int) $it['product_id'], 'qty' => Num::str($back)];
+            }
+
+            // Uang tunai yang masih ada di laci karena transaksi ini dikembalikan ke pelanggan.
+            if ($sale['method'] === 'cash') {
+                $cashBack = (int) $sale['total'] - (int) $sale['returned_total'];
+            } elseif ($sale['method'] === 'bon') {
+                $cashPaid = (int) Db::one("SELECT COALESCE(SUM(amount), 0) s FROM sale_payments WHERE sale_id = ? AND method = 'cash'", [$saleId])['s'];
+                $refunded = (int) Db::one('SELECT COALESCE(SUM(cash_refund), 0) s FROM sale_returns WHERE sale_id = ?', [$saleId])['s'];
+                $cashBack = max(0, $cashPaid - $refunded);
+            } else {
+                $cashBack = 0; // QRIS/transfer: tidak lewat laci; pengembalian dilakukan di luar kasir
+            }
+            $shift = ShiftService::activeFor((int) $actor['id']);
+            if ($cashBack > 0) {
+                CashService::system('out', 'Void Penjualan', $sale['invoice_no'], $cashBack, $shift['id'] ?? null, 'sale_void', $saleId, (int) $actor['id']);
+            }
+
+            Db::run(
+                "UPDATE sales SET status = 'void', voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?",
+                [$now, $actor['id'], substr($reason, 0, 255), $saleId]
+            );
+            if ($approvedBy !== null) {
+                Approval::record($actor, $approvedBy, 'void', 'sale', $saleId, ['invoice' => $sale['invoice_no'], 'reason' => $reason]);
+            }
+            Audit::log($actor, $closedShift ? 'sale_void_closed_shift' : 'sale_void', 'sale', $saleId, ['status' => 'completed', 'total' => (int) $sale['total']], [
+                'invoice' => $sale['invoice_no'],
+                'reason' => $reason,
+                'cash_returned' => $cashBack,
+                'stock_restored' => $restored,
+                'shift_id' => $sale['shift_id'] === null ? null : (int) $sale['shift_id'],
+                'shift_was_closed' => $closedShift,
+            ]);
+            return ['id' => $saleId, 'invoice_no' => $sale['invoice_no'], 'status' => 'void', 'cash_returned' => $cashBack];
+        });
+    }
 }

@@ -31,6 +31,11 @@ while (microtime(true) < $startAt) {
 }
 
 try {
+    if (isset($job['void'])) {
+        $r = SaleService::void($actor, (int) $job['void'], (string) ($job['reason'] ?? 'uji'));
+        echo json_encode(['ok' => true, 'void' => $r]);
+        exit(0);
+    }
     $run = function () use ($actor, $job) {
         $result = SaleService::checkout($actor, $job['sale']);
         if (!empty($job['sleep'])) {
