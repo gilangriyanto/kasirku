@@ -44,6 +44,8 @@ final class Permissions
 {
     private const CASHIER = [
         'product.read', 'sale.create', 'sale.read', 'customer.pay', 'shift.open', 'shift.close',
+        // Retur & void: izin dasar ada, tetapi aturannya (PIN / mati / bebas) diputuskan Approval lewat pengaturan Pemilik.
+        'sale.return', 'sale.void',
     ];
 
     public static function can(array $actor, string $action): bool

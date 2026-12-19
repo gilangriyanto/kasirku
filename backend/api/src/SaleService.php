@@ -42,9 +42,6 @@ final class SaleService
                 if ($d < 0) {
                     throw new DomainError('Diskon tidak boleh minus.');
                 }
-                if ($d > 0 && !$isOwner) {
-                    throw new ForbiddenError('Diskon hanya dapat diberikan oleh Pemilik.');
-                }
                 $want[$pid] ??= ['q' => 0, 'd' => 0];
                 $want[$pid]['q'] += $q;
                 $want[$pid]['d'] += $d;
@@ -71,6 +68,7 @@ final class SaleService
             $products = Db::lockProducts($ids);
             $lines = [];
             $subtotal = 0;
+            $grossSum = 0;
             foreach ($ids as $pid) {
                 $p = $products[$pid] ?? null;
                 if (!$p || !(int) $p['active']) {
@@ -95,6 +93,7 @@ final class SaleService
                 }
                 $net = $gross - $d;
                 $subtotal += $net;
+                $grossSum += $gross;
                 $lines[] = ['p' => $p, 'q' => $q, 'price' => $price, 'd' => $d, 'net' => $net];
             }
 
@@ -103,9 +102,6 @@ final class SaleService
             $dv = $in['discount_value'] ?? 0;
             if (!is_numeric($dv) || (float) $dv < 0) {
                 throw new DomainError('Diskon tidak valid.');
-            }
-            if ((float) $dv > 0 && !$isOwner) {
-                throw new ForbiddenError('Diskon hanya dapat diberikan oleh Pemilik.');
             }
             if ($type === 'percent') {
                 if ((float) $dv > 100) {
@@ -119,6 +115,19 @@ final class SaleService
                 }
             } else {
                 throw new DomainError('Jenis diskon tidak valid.');
+            }
+
+            // Diskon di atas batas kasir (pengaturan cashier_max_discount_pct, awal 0%) wajib PIN Pemilik.
+            $totalDiscount = $reduction;
+            foreach ($lines as $l) {
+                $totalDiscount += $l['d'];
+            }
+            $approvedBy = null;
+            if ($totalDiscount > 0 && !$isOwner && !Approval::discountWithinLimit($totalDiscount, $grossSum)) {
+                $approvedBy = Approval::authorize($actor, 'discount', isset($in['owner_pin']) ? (string) $in['owner_pin'] : null, 'sale', 'baru', [
+                    'discount' => $totalDiscount,
+                    'gross' => $grossSum,
+                ]);
             }
             $net = $subtotal - $reduction;
             $tax = Settings::bool('tax_enabled') ? (int) round($net * Settings::int('tax_rate', 11) / 100) : 0;
@@ -176,6 +185,9 @@ final class SaleService
             if ($method === 'cash') {
                 CashService::system('in', 'Penjualan Tunai', $invoice, $total, $shift['id'] ?? null, 'sale', $saleId, (int) $actor['id']);
             }
+            if ($approvedBy !== null) {
+                Approval::record($actor, $approvedBy, 'discount', 'sale', $saleId, ['invoice' => $invoice, 'discount' => $totalDiscount, 'gross' => $grossSum]);
+            }
             Audit::log($actor, 'sale_create', 'sale', $saleId, null, ['invoice' => $invoice, 'total' => $total, 'method' => $method]);
             return self::get($saleId);
         });
@@ -192,10 +204,10 @@ final class SaleService
     }
 
     /** Retur satu item penjualan (hanya Pemilik). */
-    public static function returnItem(array $actor, int $saleItemId, mixed $qtyIn, string $note = ''): array
+    public static function returnItem(array $actor, int $saleItemId, mixed $qtyIn, string $note = '', ?string $pin = null): array
     {
         Permissions::require($actor, 'sale.return');
-        return Db::tx(function () use ($actor, $saleItemId, $qtyIn, $note) {
+        return Db::tx(function () use ($actor, $saleItemId, $qtyIn, $note, $pin) {
             $item = Db::one('SELECT * FROM sale_items WHERE id = ? FOR UPDATE', [$saleItemId]);
             if (!$item) {
                 throw new DomainError('Item transaksi tidak ditemukan.');
@@ -204,6 +216,7 @@ final class SaleService
             if (!$sale || $sale['status'] !== 'completed') {
                 throw new DomainError('Transaksi tidak dapat diretur.');
             }
+            $approvedBy = Approval::authorize($actor, 'return', $pin, 'sale', (int) $sale['id'], ['invoice' => $sale['invoice_no'], 'item' => $saleItemId]);
             $products = Db::lockProducts([(int) $item['product_id']]);
             $product = $products[(int) $item['product_id']] ?? null;
             if (!$product) {
@@ -250,6 +263,9 @@ final class SaleService
             );
             if ($cashRefund > 0 && in_array($sale['method'], ['cash', 'bon'], true)) {
                 CashService::system('out', 'Retur Penjualan', $sale['invoice_no'], $cashRefund, $shift['id'] ?? null, 'sale_return', (int) $sale['id'], (int) $actor['id']);
+            }
+            if ($approvedBy !== null) {
+                Approval::record($actor, $approvedBy, 'return', 'sale', (int) $sale['id'], ['invoice' => $sale['invoice_no'], 'item' => $saleItemId, 'qty' => Num::str($q)]);
             }
             Audit::log($actor, 'sale_return', 'sale', (int) $sale['id'], null, ['item' => $saleItemId, 'qty' => Num::str($q), 'refund' => $refund]);
             return ['refund' => $refund, 'debt_reduction' => $debtReduction, 'cash_refund' => $cashRefund];

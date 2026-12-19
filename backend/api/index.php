@@ -14,7 +14,10 @@ use Kasirku\ForbiddenError;
 use Kasirku\Permissions;
 use Kasirku\PurchaseService;
 use Kasirku\SaleService;
+use Kasirku\PinRequiredError;
+use Kasirku\PinService;
 use Kasirku\Settings;
+use Kasirku\SettingsService;
 use Kasirku\ShiftService;
 use Kasirku\StockService;
 use Kasirku\TooManyAttempts;
@@ -100,7 +103,10 @@ try {
         ['POST', '#^auth/logout$#', null],
         ['POST', '#^auth/password$#', null],
 
+        ['POST', '#^auth/pin$#', function ($u, $p, $b) { PinService::set($u, (string) ($b['password'] ?? ''), (string) ($b['pin'] ?? '')); return ['ok' => true]; }],
+
         ['GET', '#^settings$#', fn($u) => Settings::all()],
+        ['POST', '#^settings$#', fn($u, $p, $b) => SettingsService::update($u, $b)],
         ['GET', '#^products$#', fn($u) => CatalogService::products($u)],
 
         ['GET', '#^shifts/active$#', fn($u) => ['shift' => ShiftService::activeFor($u['id'])]],
@@ -112,7 +118,7 @@ try {
             Permissions::require($u, 'sale.read');
             return SaleService::get((int) $p[0]) ?? throw new DomainError('Transaksi tidak ditemukan.');
         }],
-        ['POST', '#^sales/items/(\d+)/return$#', fn($u, $p, $b) => SaleService::returnItem($u, (int) $p[0], $b['qty'] ?? null, (string) ($b['note'] ?? ''))],
+        ['POST', '#^sales/items/(\d+)/return$#', fn($u, $p, $b) => SaleService::returnItem($u, (int) $p[0], $b['qty'] ?? null, (string) ($b['note'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null)],
 
         ['POST', '#^purchases$#', fn($u, $p, $b) => PurchaseService::create($u, $b)],
         ['POST', '#^purchases/items/(\d+)/return$#', fn($u, $p, $b) => PurchaseService::returnItem($u, (int) $p[0], $b['qty'] ?? null)],
@@ -200,6 +206,8 @@ try {
     respond_raw($code, $json);
 } catch (AuthError $e) {
     respond(401, ['error' => $e->getMessage()]);
+} catch (PinRequiredError $e) {
+    respond(403, ['error' => $e->getMessage(), 'code' => $e->reason]);
 } catch (ForbiddenError $e) {
     respond(403, ['error' => $e->getMessage()]);
 } catch (TooManyAttempts $e) {

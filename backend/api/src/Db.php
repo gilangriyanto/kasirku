@@ -10,22 +10,44 @@ final class Db
 {
     private static ?PDO $pdo = null;
     private static int $depth = 0;
+    private static array $cfg = [];
+    private static ?PDO $side = null;
 
     public static function connect(array $cfg): void
     {
+        self::$cfg = $cfg;
+        self::$side = null;
         $dsn = sprintf(
             'mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4',
             $cfg['host'],
             (int) ($cfg['port'] ?? 3306),
             $cfg['name']
         );
-        self::$pdo = new PDO($dsn, $cfg['user'], $cfg['pass'], [
+        self::$pdo = self::open($dsn, $cfg);
+        self::$depth = 0;
+    }
+
+    private static function open(string $dsn, array $cfg): PDO
+    {
+        $pdo = new PDO($dsn, $cfg['user'], $cfg['pass'], [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
         ]);
-        self::$pdo->exec("SET time_zone = '+07:00', SESSION innodb_lock_wait_timeout = 20");
-        self::$depth = 0;
+        $pdo->exec("SET time_zone = '+07:00', SESSION innodb_lock_wait_timeout = 20");
+        return $pdo;
+    }
+
+    /**
+     * Koneksi terpisah (autocommit) untuk catatan yang HARUS tetap tersimpan walaupun transaksi utama dibatalkan,
+     * misalnya percobaan PIN yang salah. Jangan dipakai untuk data bisnis.
+     */
+    public static function side(): PDO
+    {
+        if (self::$side === null) {
+            self::$side = self::open(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', self::$cfg['host'], (int) (self::$cfg['port'] ?? 3306), self::$cfg['name']), self::$cfg);
+        }
+        return self::$side;
     }
 
     public static function pdo(): PDO

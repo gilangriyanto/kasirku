@@ -9,6 +9,15 @@ class DomainError extends \RuntimeException {}
 /** Pengguna login tetapi tidak berhak (HTTP 403). */
 class ForbiddenError extends \RuntimeException {}
 
+/** Tindakan butuh PIN Pemilik (HTTP 403, code pin_required) atau PIN yang dimasukkan salah (code pin_invalid). */
+class PinRequiredError extends ForbiddenError
+{
+    public function __construct(string $message, public readonly string $reason = 'pin_required')
+    {
+        parent::__construct($message);
+    }
+}
+
 /** Belum login / sesi tidak valid / kredensial salah (HTTP 401). */
 class AuthError extends \RuntimeException {}
 

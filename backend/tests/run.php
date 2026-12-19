@@ -534,6 +534,149 @@ t('Race: banyak kasir membuat faktur bersamaan -> nomor unik, berurutan, tanpa l
     eq((int) Db::one("SELECT SUM(amount) s FROM cash_entries WHERE source_type='sale'")['s'], 25000 * $n, 'kas konsisten');
 });
 
+// ---------- PIN Pemilik & pengaturan izin (Langkah 2A-3) ----------
+
+function reasonOf(callable $fn): string
+{
+    try {
+        $fn();
+    } catch (\Kasirku\PinRequiredError $e) {
+        return $e->reason;
+    } catch (Throwable $e) {
+        return 'lain:' . $e::class;
+    }
+    return 'tidak-ada-error';
+}
+
+function audits(string $action): array
+{
+    return Db::all('SELECT * FROM audit_log WHERE action = ? ORDER BY id', [$action]);
+}
+
+t('PIN: hanya Pemilik, butuh password, PIN lemah ditolak, tersimpan ter-hash', function () {
+    [$o, $c] = fixtures();
+    throws(ForbiddenError::class, fn() => \Kasirku\PinService::set($c, PASSWORD, '482913'), 'Pemilik');
+    throws(DomainError::class, fn() => \Kasirku\PinService::set($o, 'salah', '482913'), 'Password');
+    foreach (['1234', '0000', '9999', '4321', '12', '123456789', 'abcd', '48 29'] as $weak) {
+        throws(DomainError::class, fn() => \Kasirku\PinService::set($o, PASSWORD, $weak));
+    }
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    $h = Db::one('SELECT pin_hash FROM users WHERE id = 1')['pin_hash'];
+    eq($h !== '482913' && password_verify('482913', $h), true, 'PIN ter-hash');
+    eq(count(audits('pin_set')), 1, 'pembuatan PIN tercatat');
+    eq(str_contains(json_encode(Db::all('SELECT * FROM audit_log')), '482913'), false, 'PIN tidak bocor ke audit');
+});
+
+t('Pengaturan izin: hanya Pemilik, nilai divalidasi, perubahan tercatat sebelum/sesudah', function () {
+    [$o, $c] = fixtures();
+    throws(ForbiddenError::class, fn() => \Kasirku\SettingsService::update($c, ['cashier_void' => 'free']));
+    throws(DomainError::class, fn() => \Kasirku\SettingsService::update($o, ['cashier_void' => 'bebas']), 'salah satu');
+    throws(DomainError::class, fn() => \Kasirku\SettingsService::update($o, ['cashier_max_discount_pct' => 150]));
+    throws(DomainError::class, fn() => \Kasirku\SettingsService::update($o, ['cashier_max_discount_pct' => -1]));
+    throws(DomainError::class, fn() => \Kasirku\SettingsService::update($o, ['tidak_ada' => 1]), 'tidak dikenal');
+    eq(Settings::str('cashier_return'), 'pin', 'nilai awal aman: retur butuh PIN');
+    eq(Settings::str('cashier_void'), 'pin', 'nilai awal aman: void butuh PIN');
+    eq(Settings::str('cashier_max_discount_pct'), '0', 'nilai awal aman: diskon kasir 0%');
+    \Kasirku\SettingsService::update($o, ['cashier_max_discount_pct' => '7.5', 'cashier_return' => 'off']);
+    eq(Settings::str('cashier_max_discount_pct'), '7.5', 'tersimpan');
+    eq(Settings::str('cashier_return'), 'off', 'tersimpan');
+    $a = audits('settings_update');
+    eq(count($a), 1, 'tercatat');
+    eq(json_decode($a[0]['before_json'], true)['cashier_return'], 'pin', 'nilai sebelum');
+    eq(json_decode($a[0]['after_json'], true)['cashier_return'], 'off', 'nilai sesudah');
+});
+
+t('Diskon kasir: di atas batas wajib PIN Pemilik; PIN salah ditolak dan tercatat; berhasil tercatat siapa-siapa', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $disc = ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1, 1000)]];
+    // belum ada PIN dan belum diminta
+    eq(reasonOf(fn() => SaleService::checkout($c, $disc)), 'pin_required', 'tanpa PIN');
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    eq(reasonOf(fn() => SaleService::checkout($c, $disc + ['owner_pin' => '111222'])), 'pin_invalid', 'PIN salah');
+    eq(count_of('sales'), 0, 'tidak ada penjualan');
+    eq(stock(2), 20, 'stok utuh');
+    eq(count(audits('pin_failed')), 1, 'PIN salah tercatat walau transaksi dibatalkan');
+    $s = SaleService::checkout($c, $disc + ['owner_pin' => '482913']);
+    eq($s['total'], 24000, 'diskon diterapkan');
+    $a = audits('pin_approval');
+    eq(count($a), 1, 'pemakaian PIN tercatat');
+    $after = json_decode($a[0]['after_json'], true);
+    eq((int) $a[0]['user_id'], 2, 'kasir yang meminta');
+    eq($after['approved_by'], 1, 'Pemilik yang menyetujui');
+    eq($after['action'], 'discount', 'jenis tindakan');
+    eq((int) $a[0]['entity_id'], (int) $s['id'], 'terkait transaksi');
+    // Pemilik sendiri tidak butuh PIN
+    SaleService::checkout($o, $disc);
+    eq(count(audits('pin_approval')), 1, 'Pemilik tidak membuat catatan persetujuan');
+});
+
+t('Diskon kasir: batas persen dari pengaturan (di bawah batas tanpa PIN, di atas wajib PIN)', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    \Kasirku\SettingsService::update($o, ['cashier_max_discount_pct' => 5]);
+    // MCB 25000: diskon 1250 = tepat 5% -> boleh; 1251 -> butuh PIN
+    $ok = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1, 1250)]]);
+    eq($ok['total'], 23750, 'tepat di batas boleh');
+    eq(reasonOf(fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1, 1251)]])), 'pin_required', 'lewat batas');
+    // diskon transaksi persen
+    SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'discount_type' => 'percent', 'discount_value' => 5, 'items' => [item(2, 1)]]);
+    eq(reasonOf(fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'discount_type' => 'percent', 'discount_value' => 6, 'items' => [item(2, 1)]])), 'pin_required', '6% lewat batas');
+    // gabungan diskon baris + transaksi dihitung bersama
+    eq(reasonOf(fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'discount_type' => 'percent', 'discount_value' => 3, 'items' => [item(2, 1, 750)]])), 'pin_required', 'gabungan > 5%');
+    eq(count_of('sales'), 2, 'hanya dua yang lolos');
+    eq(count(audits('pin_approval')), 0, 'di bawah batas tidak memakai PIN');
+});
+
+t('Retur & void oleh kasir mengikuti pengaturan: pin / off / free; PIN dicatat', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    $mk = fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2)]])['items'][0]['id'];
+    $id = $mk();
+    eq(reasonOf(fn() => SaleService::returnItem($c, $id, 1)), 'pin_required', 'retur tanpa PIN');
+    eq(reasonOf(fn() => SaleService::returnItem($c, $id, 1, '', '000999')), 'pin_invalid', 'retur PIN salah');
+    eq(stock(2), 18, 'stok belum berubah');
+    SaleService::returnItem($c, $id, 1, 'rusak', '482913');
+    eq(stock(2), 19, 'retur dengan PIN berhasil');
+    $a = audits('pin_approval');
+    eq(json_decode($a[0]['after_json'], true)['action'], 'return', 'tercatat sebagai retur');
+    \Kasirku\SettingsService::update($o, ['cashier_return' => 'off']);
+    $r = reasonOf(fn() => SaleService::returnItem($c, $id, 1, '', '482913'));
+    eq($r, 'lain:' . ForbiddenError::class, 'mode off: ditolak walau PIN benar, bukan permintaan PIN');
+    \Kasirku\SettingsService::update($o, ['cashier_return' => 'free']);
+    SaleService::returnItem($c, $id, 1);
+    eq(stock(2), 20, 'mode free: tanpa PIN');
+    SaleService::returnItem($o, $mk(), 1); // Pemilik selalu boleh
+    eq(count(audits('pin_approval')), 1, 'hanya satu pemakaian PIN yang tercatat');
+});
+
+t('PIN salah dibatasi: 5 kali per kasir lalu terkunci, berhasil mereset hitungan', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    $disc = ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1, 1000)]];
+    for ($i = 0; $i < 4; $i++) {
+        eq(reasonOf(fn() => SaleService::checkout($c, $disc + ['owner_pin' => '111222'])), 'pin_invalid', "salah ke-$i");
+    }
+    SaleService::checkout($c, $disc + ['owner_pin' => '482913']); // berhasil -> reset
+    for ($i = 0; $i < 5; $i++) {
+        eq(reasonOf(fn() => SaleService::checkout($c, $disc + ['owner_pin' => '111222'])), 'pin_invalid', "setelah reset, salah ke-$i");
+    }
+    throws(\Kasirku\TooManyAttempts::class, fn() => SaleService::checkout($c, $disc + ['owner_pin' => '482913']), 'Terlalu banyak');
+    eq(count_of('sales'), 1, 'tidak ada penjualan saat terkunci');
+    // Pemilik tidak ikut terkunci
+    SaleService::checkout($o, $disc);
+    eq(count_of('sales'), 2, 'Pemilik tetap bisa');
+});
+
+t('PIN: belum ada PIN yang diatur -> PIN apa pun ditolak', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    eq(reasonOf(fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1, 1000)], 'owner_pin' => '482913'])), 'pin_invalid');
+});
+
 $failed = 0;
 foreach ($tests as $name => $fn) {
     try {

@@ -21,7 +21,10 @@ INSERT INTO settings (k, v) VALUES
   ('tax_rate', '11'),
   ('rounding', '0'),
   ('require_shift', '1'),
-  ('bon_due_days', '30');
+  ('bon_due_days', '30'),
+  ('cashier_max_discount_pct', '0'),
+  ('cashier_return', 'pin'),
+  ('cashier_void', 'pin');
 
 CREATE TABLE users (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -31,6 +34,7 @@ CREATE TABLE users (
   role ENUM('owner','cashier') NOT NULL DEFAULT 'cashier',
   active TINYINT(1) NOT NULL DEFAULT 1,
   must_change_password TINYINT(1) NOT NULL DEFAULT 1,
+  pin_hash VARCHAR(255) NULL,
   created_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   UNIQUE KEY uq_users_username (username)
@@ -165,6 +169,9 @@ CREATE TABLE sales (
   due_date DATE NULL,
   status ENUM('completed','void') NOT NULL DEFAULT 'completed',
   note VARCHAR(255) NOT NULL DEFAULT '',
+  voided_at DATETIME NULL,
+  voided_by BIGINT UNSIGNED NULL,
+  void_reason VARCHAR(255) NULL,
   UNIQUE KEY uq_sales_invoice (invoice_no),
   KEY ix_sales_date (sold_at),
   KEY ix_sales_customer (customer_id, method),
