@@ -252,6 +252,10 @@ final class SaleService
             if ($creditOverride) {
                 Audit::log($actor, 'credit_override_owner', 'sale', $saleId, null, ['invoice' => $invoice, 'reasons' => $creditNeeds]);
             }
+            if (!empty($in['held_id'])) {
+                // keranjang tahanan habis di transaksi yang sama; dibayar dua kali dengan held_id sama -> ditolak
+                HeldCartService::consume($actor, (int) $in['held_id']);
+            }
             Audit::log($actor, 'sale_create', 'sale', $saleId, null, ['invoice' => $invoice, 'total' => $total, 'method' => $method]);
             $out = self::get($saleId);
             $out['warnings'] = $warnings;

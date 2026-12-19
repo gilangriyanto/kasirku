@@ -162,6 +162,11 @@ try {
         ['POST', '#^sales/(\d+)/void$#', fn($u, $p, $b) => SaleService::void($u, (int) $p[0], (string) ($b['reason'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null)],
         ['POST', '#^sales/items/(\d+)/return$#', fn($u, $p, $b) => SaleService::returnItem($u, (int) $p[0], $b['qty'] ?? null, (string) ($b['note'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null)],
 
+        ['POST', '#^held$#', fn($u, $p, $b) => HeldCartService::hold($u, $b)],
+        ['GET', '#^held$#', fn($u) => HeldCartService::list($u)],
+        ['GET', '#^held/(\d+)$#', fn($u, $p) => HeldCartService::resume($u, (int) $p[0])],
+        ['POST', '#^held/(\d+)/discard$#', fn($u, $p) => HeldCartService::discard($u, (int) $p[0])],
+
         ['POST', '#^purchases$#', fn($u, $p, $b) => PurchaseService::create($u, $b)],
         ['POST', '#^purchases/items/(\d+)/return$#', fn($u, $p, $b) => PurchaseService::returnItem($u, (int) $p[0], $b['qty'] ?? null, ($b['unit'] ?? null) === 'buy')],
 

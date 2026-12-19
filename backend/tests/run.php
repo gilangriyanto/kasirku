@@ -13,6 +13,7 @@ use Kasirku\Db;
 use Kasirku\DebtService;
 use Kasirku\DomainError;
 use Kasirku\ForbiddenError;
+use Kasirku\HeldCartService;
 use Kasirku\PurchaseService;
 use Kasirku\SaleService;
 use Kasirku\Settings;
@@ -301,6 +302,53 @@ t('Pembelian satuan beli: konversi ke satuan dasar, HPP rata-rata per satuan das
     $pp = PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'tempo', 'due_date' => '2027-01-10', 'items' => [['product_id' => (int) $n['id'], 'qty' => 2, 'unit_cost' => 1000, 'unit_id' => $dus]]]);
     throws(DomainError::class, fn() => PurchaseService::returnItem($o, (int) $pp['items'][0]['id'], '0.001', true), 'pas');
     eq(stock((int) $n['id']), '25.000', '2 dus x 12,5 = 25');
+});
+t('Transaksi ditahan: stok tidak berkurang, harga dihitung ulang saat dilanjutkan, peringatan (bukan error), kasir hanya melihat miliknya, tidak bisa dibayar dua kali', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $c2 = addUser($o, 'kasir2');
+    ShiftService::open($c2, 100000);
+    $before = stock(2);
+    $h = HeldCartService::hold($c, ['items' => [['product_id' => 2, 'qty' => 2], ['product_id' => 1, 'qty' => 3, 'discount' => 100]], 'label' => 'Pak Budi']);
+    eq(stock(2), $before, 'menahan tidak mengurangi stok');
+    eq(count(HeldCartService::list($c)), 1, 'kasir melihat miliknya');
+    eq(count(HeldCartService::list($c2)), 0, 'kasir lain tidak melihat');
+    eq(count(HeldCartService::list($o)), 1, 'Pemilik melihat semua');
+    throws(DomainError::class, fn() => HeldCartService::resume($c2, $h['id']), 'tidak ditemukan');
+    throws(DomainError::class, fn() => HeldCartService::discard($c2, $h['id']), 'tidak ditemukan');
+    $r = HeldCartService::resume($c, $h['id']);
+    eq($r['warnings'], [], 'tanpa perubahan: tanpa peringatan');
+    // harga berubah, produk lain dinonaktifkan, stok dikurangi habis
+    Db::run('UPDATE products SET price = 26000 WHERE id = 2');
+    Db::run('UPDATE products SET active = 0 WHERE id = 1');
+    $r = HeldCartService::resume($c, $h['id']);
+    eq(count($r['items']), 1, 'produk nonaktif dikeluarkan');
+    eq($r['items'][0]['unit_price'], 26000, 'harga baru');
+    eq(count($r['warnings']), 2, 'dua peringatan: harga berubah, produk nonaktif');
+    Db::run('UPDATE products SET stock = 1 WHERE id = 2');
+    $r = HeldCartService::resume($c, $h['id']);
+    eq(count($r['warnings']), 3, 'plus stok kurang');
+    Db::run('UPDATE products SET stock = 50 WHERE id = 2');
+    // bayar dengan held_id: keranjang hilang di transaksi yang sama
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'held_id' => $h['id'], 'items' => [item(2, 2)]]);
+    eq(count(HeldCartService::list($c)), 0, 'keranjang tahanan habis setelah dibayar');
+    throws(DomainError::class, fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'held_id' => $h['id'], 'items' => [item(2, 2)]]), 'tidak ditemukan');
+    eq(count_of('sales'), 1, 'penjualan kedua dibatalkan seluruhnya');
+    // pembayaran gagal -> keranjang tahanan tetap ada
+    $h2 = HeldCartService::hold($c, ['items' => [['product_id' => 2, 'qty' => 1]]]);
+    throws(DomainError::class, fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 1, 'held_id' => $h2['id'], 'items' => [item(2, 1)]]));
+    eq(count(HeldCartService::list($c)), 1, 'gagal bayar: tahanan tetap');
+    HeldCartService::discard($c, $h2['id']);
+    eq(count(HeldCartService::list($c)), 0, 'dihapus');
+    // batas per kasir, validasi, dan Pemilik boleh membuang
+    for ($i = 0; $i < HeldCartService::MAX_PER_USER; $i++) {
+        HeldCartService::hold($c, ['items' => [['product_id' => 2, 'qty' => 1]]]);
+    }
+    throws(DomainError::class, fn() => HeldCartService::hold($c, ['items' => [['product_id' => 2, 'qty' => 1]]]), 'ditahan');
+    throws(DomainError::class, fn() => HeldCartService::hold($c2, ['items' => []]), 'kosong');
+    throws(DomainError::class, fn() => HeldCartService::hold($c2, ['items' => [['product_id' => 2, 'qty' => 0]]]));
+    HeldCartService::discard($o, (int) HeldCartService::list($o)[0]['id']);
+    eq(count(HeldCartService::list($o)), HeldCartService::MAX_PER_USER - 1, 'Pemilik membuang milik kasir');
 });
 t('pembayaran bon dialokasikan ke faktur tertua; tidak boleh melebihi saldo', function () {
     [$o, $c] = fixtures();
