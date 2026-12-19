@@ -1460,6 +1460,94 @@ t('Ubah PIN Pemilik: wajib password, PIN lama berhenti berlaku, PIN baru dipakai
     eq(count_of('sales'), 1, 'PIN baru berlaku');
 });
 
+// ---------- Migrasi skema (Langkah 2B2-3) ----------
+
+use Kasirku\Migrator;
+
+function schemaFingerprint(PDO $pdo, string $db): array
+{
+    $q = fn(string $sql) => (function () use ($pdo, $sql, $db) { $s = $pdo->prepare($sql); $s->execute([$db]); return $s->fetchAll(PDO::FETCH_NUM); })();
+    $cols = $q("SELECT table_name, column_name, column_type, is_nullable, IFNULL(column_default,'<null>'), extra, IFNULL(collation_name,'') FROM information_schema.columns WHERE table_schema = ? AND table_name <> 'schema_migrations' ORDER BY table_name, column_name");
+    $idx = $q("SELECT table_name, index_name, non_unique, seq_in_index, column_name, IFNULL(sub_part,0) FROM information_schema.statistics WHERE table_schema = ? AND table_name <> 'schema_migrations' ORDER BY table_name, index_name, seq_in_index");
+    $fks = $q("SELECT k.table_name, k.constraint_name, k.column_name, k.referenced_table_name, k.referenced_column_name, r.delete_rule, r.update_rule FROM information_schema.key_column_usage k JOIN information_schema.referential_constraints r ON r.constraint_schema = k.constraint_schema AND r.constraint_name = k.constraint_name WHERE k.table_schema = ? ORDER BY k.table_name, k.constraint_name, k.ordinal_position");
+    $tabs = $q("SELECT table_name, engine, table_collation FROM information_schema.tables WHERE table_schema = ? AND table_name <> 'schema_migrations' ORDER BY table_name");
+    $set = $pdo->query('SELECT k, v FROM settings ORDER BY k')->fetchAll(PDO::FETCH_NUM);
+    return compact('cols', 'idx', 'fks', 'tabs', 'set');
+}
+
+function tempMigrations(array $files): string
+{
+    $d = sys_get_temp_dir() . '/kasirku_mig_' . bin2hex(random_bytes(4));
+    mkdir($d);
+    foreach ($files as $n => $sql) {
+        file_put_contents("$d/$n", $sql);
+    }
+    return $d;
+}
+
+function freshPdo(string $db): PDO
+{
+    $root = new PDO(sprintf('mysql:host=%s;port=%d;charset=utf8mb4', getenv('KASIRKU_TEST_DB_HOST') ?: 'localhost', (int) (getenv('KASIRKU_TEST_DB_PORT') ?: 3306)), getenv('KASIRKU_TEST_DB_USER') ?: 'root', getenv('KASIRKU_TEST_DB_PASS') ?: '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $root->exec("DROP DATABASE IF EXISTS `$db`");
+    $root->exec("CREATE DATABASE `$db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+    $root->exec("USE `$db`");
+    return $root;
+}
+
+t('Migrasi: database kosong + semua migrasi = skema yang sama dengan schema.sql (kolom, index, FK, pengaturan awal)', function () {
+    fixtures(); // main DB dibuat dari schema.sql
+    $main = Db::pdo();
+    $mainName = (string) getenv('KASIRKU_TEST_DB_NAME');
+    $pdo = freshPdo('kasirku_migrate_test');
+    $done = Migrator::run($pdo, __DIR__ . '/../database/migrations');
+    eq($done[0], '001', 'baseline jalan pertama');
+    $a = schemaFingerprint($main, $mainName);
+    $b = schemaFingerprint($pdo, 'kasirku_migrate_test');
+    foreach ($a as $part => $rows) {
+        if ($rows !== $b[$part]) {
+            $diffA = array_map('json_encode', array_udiff($rows, $b[$part], fn($x, $y) => json_encode($x) <=> json_encode($y)));
+            $diffB = array_map('json_encode', array_udiff($b[$part], $rows, fn($x, $y) => json_encode($x) <=> json_encode($y)));
+            throw new Exception("Beda di $part. Hanya di schema.sql: " . implode(' | ', array_slice($diffA, 0, 3)) . ' ;; hanya di migrasi: ' . implode(' | ', array_slice($diffB, 0, 3)));
+        }
+    }
+    eq(count($a['cols']) > 100, true, 'sidik jari memuat banyak kolom (bukan kosong)');
+    // jalan ulang aman
+    eq(Migrator::run($pdo, __DIR__ . '/../database/migrations'), [], 'jalan ulang tidak melakukan apa pun');
+    eq(array_column(Migrator::status($pdo, __DIR__ . '/../database/migrations'), 'state', 'version')['001'], 'applied', 'status applied');
+    $pdo->exec('DROP DATABASE kasirku_migrate_test');
+});
+
+t('Migrasi: urutan, checksum (migrasi lama diubah ditolak), kegagalan tidak dicatat selesai, baseline untuk database lama, kunci runner', function () {
+    $pdo = freshPdo('kasirku_migrate_test');
+    $dir = tempMigrations([
+        '001_awal.sql' => "CREATE TABLE users (id INT PRIMARY KEY);\n-- komentar; dengan titik koma\nINSERT INTO users VALUES (1);\n",
+        '002_kolom.sql' => "ALTER TABLE users ADD COLUMN nama VARCHAR(20) NULL;\n",
+    ]);
+    eq(Migrator::run($pdo, $dir), ['001', '002'], 'urut');
+    eq($pdo->query('SELECT COUNT(*) FROM users')->fetchColumn(), 1, 'komentar berisi titik koma tidak memecah pernyataan');
+    file_put_contents("$dir/003_gagal.sql", "ALTER TABLE users ADD COLUMN ok1 INT NULL;\nALTER TABLE tidak_ada ADD COLUMN x INT;\n");
+    throws(RuntimeException::class, fn() => Migrator::run($pdo, $dir), 'pernyataan #2');
+    eq(array_column(Migrator::status($pdo, $dir), 'state', 'version')['003'], 'pending', 'yang gagal tidak dicatat selesai');
+    file_put_contents("$dir/003_gagal.sql", "ALTER TABLE users ADD COLUMN ok2 INT NULL;\n");
+    eq(Migrator::run($pdo, $dir), ['003'], 'diperbaiki lalu dijalankan ulang');
+    file_put_contents("$dir/001_awal.sql", "CREATE TABLE users (id INT PRIMARY KEY, x INT);\n");
+    throws(RuntimeException::class, fn() => Migrator::run($pdo, $dir), 'isinya berubah');
+    eq(array_column(Migrator::status($pdo, $dir), 'state', 'version')['001'], 'changed', 'status changed');
+    throws(RuntimeException::class, fn() => Migrator::files(tempMigrations(['salah.sql' => 'x'])), 'tidak valid');
+    // database lama (sudah ada tabel, belum ada catatan migrasi): --baseline menandai 001 tanpa menjalankannya
+    $old = freshPdo('kasirku_migrate_test');
+    $old->exec('CREATE TABLE users (id INT PRIMARY KEY, nama VARCHAR(20) NULL)');
+    $dir2 = tempMigrations(['001_awal.sql' => "CREATE TABLE users (id INT PRIMARY KEY);\n", '002_kolom.sql' => "ALTER TABLE users ADD COLUMN umur INT NULL;\n"]);
+    eq(Migrator::run($old, $dir2, true), ['002'], 'baseline: hanya 002 dijalankan');
+    // runner kedua saat kunci dipegang runner lain
+    $other = freshPdo('kasirku_migrate_test');
+    $other->query("SELECT GET_LOCK('kasirku_migrate', 1)")->fetchAll();
+    $pdo3 = new PDO($pdo->query('SELECT 1')->fetchColumn() ? sprintf('mysql:host=%s;port=%d;dbname=kasirku_migrate_test;charset=utf8mb4', getenv('KASIRKU_TEST_DB_HOST') ?: 'localhost', (int) (getenv('KASIRKU_TEST_DB_PORT') ?: 3306)) : '', getenv('KASIRKU_TEST_DB_USER') ?: 'root', getenv('KASIRKU_TEST_DB_PASS') ?: '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    throws(RuntimeException::class, fn() => Migrator::run($pdo3, $dir2), 'sedang berjalan');
+    $other->query("SELECT RELEASE_LOCK('kasirku_migrate')")->fetchAll();
+    $other->exec('DROP DATABASE kasirku_migrate_test');
+});
+
 $failed = 0;
 foreach ($tests as $name => $fn) {
     try {

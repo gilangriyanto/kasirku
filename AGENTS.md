@@ -12,7 +12,7 @@ Sistem kasir web untuk toko listrik (klien nyata, bukan demo). Proyek ini **tida
 ## Struktur
 
 - `backend/api/src` — semua logika bisnis di sisi server (satu kelas per file, namespace `Kasirku`).
-- `backend/database/schema.sql` — skema; perubahan berikutnya lewat `backend/database/migrations/NNN_*.sql`.
+- `backend/database/schema.sql` — snapshot skema penuh; **setiap perubahan skema = migrasi baru `backend/database/migrations/NNN_*.sql` DAN `schema.sql` diperbarui** (lihat `docs/MIGRASI.md`; ada tes yang membandingkan keduanya).
 - `backend/tests/run.php` — tes aturan bisnis (MySQL khusus tes).
 - `src/` — frontend React/TanStack. **Status: masih prototipe demo** (data di localStorage lewat `src/lib/demo.ts` dan `src/lib/operations.ts`). Sedang dimigrasikan agar memanggil API; logika di dua file itu dianggap legacy dan tidak boleh dipakai di produksi.
 
