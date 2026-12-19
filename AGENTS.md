@@ -37,3 +37,23 @@ Sistem kasir web untuk toko listrik (klien nyata, bukan demo). Proyek ini **tida
 - Frontend tidak boleh menghitung total/stok/saldo sebagai sumber kebenaran: tampilkan hasil dari API. Hitungan di klien hanya untuk pratinjau.
 - Gerbang halaman dan kontrol per role hanya untuk kenyamanan; server tetap yang memutuskan.
 - Route file memegang metadata URL dan navigasi TanStack; UI fitur ada di `src/features`.
+
+## Aturan kerja (berlaku di setiap sesi dan langkah)
+
+- **Tidak ada klaim "selesai" tanpa bukti.** Di akhir setiap langkah jalankan `php -l` untuk file PHP yang berubah, tes backend, `npm test`, `npm run lint`, dan `npm run build`, lalu laporkan hasilnya (jumlah lulus/gagal dan error). Kalau tidak bisa dijalankan, katakan terus terang.
+- **Kompatibilitas:** backend wajib jalan di PHP 8.1 dan MySQL 5.7 / MariaDB 10.3, walaupun laptop pengembangan memakai versi lebih baru. Jangan memakai fitur PHP 8.2+ atau fitur SQL yang tidak ada di versi itu.
+- **Jangan menetapkan aturan bisnis atas inisiatif sendiri.** Aturan bisnis yang belum diputuskan pemilik proyek dibuat sebagai PENGATURAN yang bisa diubah Pemilik (nilai awal aman) dan dicatat di `docs/DECISIONS.md`. Kalau tidak bisa dijadikan pengaturan, catat sebagai USULAN dan tanyakan dulu.
+- **Setiap aturan bisnis dan bug yang diperbaiki harus punya tes.**
+- **Jangan menghapus fitur demo.** Status tiap fitur dicatat di `docs/PARITY.md`.
+- **Satu langkah = satu commit Git.** Progres, sisa pekerjaan, dan hal yang menunggu keputusan dicatat di `docs/PROGRESS.md`. Di awal sesi, baca file itu dulu.
+- **Kebenaran data di atas fitur:** stok, kas, hutang/piutang, dan nomor faktur harus benar walaupun dua kasir bertransaksi bersamaan (transaksi DB + row lock) dan walaupun tombol bayar ditekan dua kali atau internet putus (idempotency key per transaksi).
+- **Keamanan shared hosting:** kredensial dan konfigurasi tidak bisa diakses dari web, folder backend selain endpoint diblokir lewat `.htaccess`, HTTPS dipaksa, error PHP hanya ke log.
+- **Teks antarmuka dan pesan error** dalam bahasa Indonesia yang jelas, dan memberi tahu kasir apa yang harus dilakukan.
+- **Tes backend hanya boleh memakai database berakhiran `_test`.**
+- **Lingkungan pengembangan:** Windows, XAMPP di `C:\xampp`, MySQL root tanpa password. Perintah yang ditulis untuk pemilik proyek harus bisa dijalankan di PowerShell.
+- **Aturan push ke GitHub** (repo `https://github.com/gilangriyanto/kasirku.git`):
+  - Semua pekerjaan di branch `produksi`. **Jangan push ke `main`** (main dicadangkan untuk versi demo Lovable).
+  - Push ke `origin/produksi` HANYA kalau semua tes backend lulus dan build berhasil. Kalau ada yang gagal, jangan push: laporkan saja.
+  - Sebelum push pastikan tidak ada file rahasia (config berisi password database, `.env`, log, dump database). Contoh konfigurasi tanpa rahasia disediakan sebagai `backend/api/config.example.php`.
+  - **Jangan pernah memakai `git push --force`** atau menulis ulang riwayat yang sudah dipush.
+  - Di laporan akhir sebutkan commit apa saja yang sudah dipush.
