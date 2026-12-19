@@ -53,7 +53,9 @@ Sistem kasir web untuk toko listrik (klien nyata, bukan demo). Proyek ini **tida
 - **Lingkungan pengembangan:** Windows, XAMPP di `C:\xampp`, MySQL root tanpa password. Perintah yang ditulis untuk pemilik proyek harus bisa dijalankan di PowerShell.
 - **Aturan push ke GitHub** (repo `https://github.com/gilangriyanto/kasirku.git`):
   - Semua pekerjaan di branch `produksi`. **Jangan push ke `main`** (main dicadangkan untuk versi demo Lovable).
-  - Push ke `origin/produksi` HANYA kalau semua tes backend lulus dan build berhasil. Kalau ada yang gagal, jangan push: laporkan saja.
+  - **Push dilakukan otomatis oleh Claude** ke `origin/produksi` setelah setiap commit yang semua tesnya lulus (tes backend, dan build bila frontend/konfigurasi build berubah). Pemilik proyek tidak push manual. Kalau ada tes/build yang gagal, jangan push: laporkan saja.
+  - Kalau push gagal karena autentikasi, BERHENTI dan tunjukkan pesan error persis. Jangan menaruh token di URL remote atau di file mana pun, dan jangan menyiasati login.
+  - Manajer paket: **npm** (`package-lock.json` di-commit; jangan memakai bun).
   - Sebelum push pastikan tidak ada file rahasia (config berisi password database, `.env`, log, dump database). Contoh konfigurasi tanpa rahasia disediakan sebagai `backend/api/config.example.php`.
   - **Jangan pernah memakai `git push --force`** atau menulis ulang riwayat yang sudah dipush.
   - Di laporan akhir sebutkan commit apa saja yang sudah dipush.
