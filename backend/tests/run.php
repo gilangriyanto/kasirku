@@ -1288,6 +1288,117 @@ t('Supplier: CRUD, saldo hutang, hapus hanya tanpa pembelian, hanya Pemilik', fu
     eq(count(audits('supplier_delete')), 1, 'tercatat');
 });
 
+// ---------- Pengguna (Langkah 2B-4) ----------
+
+use Kasirku\UserService;
+
+function addUser(array $o, string $username, string $role = 'cashier', string $name = ''): array
+{
+    return UserService::create($o, ['name' => $name ?: ucfirst($username), 'username' => $username, 'role' => $role, 'password' => 'Sementara-123']);
+}
+
+t('Pengguna: buat dengan password sementara (wajib ganti), validasi, hanya Pemilik, password tidak bocor', function () {
+    [$o, $c] = fixtures();
+    foreach (['list' => fn() => UserService::list($c, []), 'create' => fn() => addUser($c, 'baru1'), 'get' => fn() => UserService::get($c, 1),
+        'update' => fn() => UserService::update($c, 2, ['name' => 'x']), 'reset' => fn() => UserService::resetPassword($c, 1, 'Sementara-123'),
+        'active' => fn() => UserService::setActive($c, 1, false)] as $what => $fn) {
+        throws(ForbiddenError::class, $fn, '');
+    }
+    $u = addUser($o, 'Dewi.Kasir', 'cashier', 'Dewi');
+    eq([$u['username'], $u['role'], $u['must_change_password'], $u['active']], ['dewi.kasir', 'cashier', true, true], 'username dinormalkan, wajib ganti password');
+    throws(DomainError::class, fn() => addUser($o, 'dewi.kasir'), 'sudah dipakai');
+    throws(DomainError::class, fn() => addUser($o, 'ab'), 'Username');
+    throws(DomainError::class, fn() => addUser($o, 'ada spasi'), 'Username');
+    throws(DomainError::class, fn() => UserService::create($o, ['name' => 'X', 'username' => 'xx1', 'role' => 'admin', 'password' => 'Sementara-123']), 'Role');
+    throws(DomainError::class, fn() => UserService::create($o, ['name' => 'X', 'username' => 'xx2', 'role' => 'cashier', 'password' => 'pendek']), 'minimal');
+    throws(DomainError::class, fn() => UserService::create($o, ['name' => '', 'username' => 'xx3', 'password' => 'Sementara-123']), 'Nama');
+    [$user] = Auth::login('dewi.kasir', 'Sementara-123');
+    eq($user['must_change_password'], true, 'login pertama diminta ganti password');
+    $dump = json_encode(Db::all('SELECT * FROM audit_log')) . json_encode(Db::all('SELECT * FROM idempotency_keys'));
+    eq(str_contains($dump, 'Sementara-123'), false, 'password tidak ada di audit');
+    eq(count(audits('user_create')), 1, 'pembuatan tercatat');
+    eq(isset(UserService::get($o, (int) $u['id'])['password_hash']), false, 'hash tidak dikembalikan');
+});
+
+t('Pengguna: ganti nama/username tidak memutus riwayat (snapshot nama di transaksi, ID tetap)', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+    [, $token] = Auth::login('kasir', PASSWORD);
+    UserService::update($o, 2, ['name' => 'Kasir Senior', 'username' => 'Kasir.Baru']);
+    $row = Db::one('SELECT cashier_id, cashier_name FROM sales WHERE id = ?', [$s['id']]);
+    eq([(int) $row['cashier_id'], $row['cashier_name']], [2, 'Kasir'], 'struk lama: nama saat transaksi, terikat ID');
+    eq((int) Db::one('SELECT user_id FROM shifts WHERE id = 2')['user_id'], 2, 'shift tetap milik ID yang sama');
+    eq(Db::one('SELECT name FROM users WHERE id = 2')['name'], 'Kasir Senior', 'nama master berubah');
+    eq(Auth::userFromToken($token), null, 'username berubah: sesi lama diakhiri');
+    throws(AuthError::class, fn() => Auth::login('kasir', PASSWORD));
+    [$u] = Auth::login('kasir.baru', PASSWORD);
+    eq($u['id'], 2, 'login dengan username baru, ID sama');
+    $s2 = SaleService::checkout(['id' => 2, 'name' => 'Kasir Senior', 'role' => 'cashier'], ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+    eq(Db::one('SELECT cashier_name n FROM sales WHERE id = ?', [$s2['id']])['n'], 'Kasir Senior', 'transaksi baru memakai nama baru');
+    $a = audits('user_update');
+    eq(json_decode($a[0]['before_json'], true), ['name' => 'Kasir', 'username' => 'kasir'], 'audit sebelum');
+    throws(DomainError::class, fn() => UserService::update($o, 2, ['username' => 'owner']), 'sudah dipakai');
+});
+
+t('Pengguna: Pemilik terakhir tidak boleh dinonaktifkan atau diturunkan; diri sendiri tidak boleh dinonaktifkan', function () {
+    [$o, $c] = fixtures();
+    throws(DomainError::class, fn() => UserService::update($o, 1, ['role' => 'cashier']), 'Pemilik terakhir');
+    throws(DomainError::class, fn() => UserService::setActive($o, 1, false), 'sendiri');
+    $b = addUser($o, 'owner2', 'owner');
+    $o2 = ['id' => (int) $b['id'], 'name' => 'Owner2', 'role' => 'owner'];
+    throws(DomainError::class, fn() => UserService::setActive($o2, (int) $b['id'], false), 'sendiri');
+    UserService::setActive($o2, 1, false);                       // dua Pemilik: boleh menonaktifkan yang lain
+    throws(DomainError::class, fn() => UserService::setActive($o2, 1, false) && UserService::update($o2, (int) $b['id'], ['role' => 'cashier']), 'Pemilik terakhir');
+    UserService::setActive($o2, 1, true);
+    UserService::update($o, (int) $b['id'], ['role' => 'cashier']); // satu diturunkan
+    throws(DomainError::class, fn() => UserService::update($o, 1, ['role' => 'cashier']), 'Pemilik terakhir');
+    $x = addUser($o, 'owner3', 'owner');
+    UserService::setActive($o, (int) $x['id'], false);              // Pemilik nonaktif tidak dihitung
+    throws(DomainError::class, fn() => UserService::update($o, 1, ['role' => 'cashier']), 'Pemilik terakhir');
+    eq(count(audits('user_deactivate')), 2, 'penonaktifan yang berhasil tercatat');
+    eq((int) Db::one("SELECT COUNT(*) c FROM users WHERE role = 'owner' AND active = 1")['c'], 1, 'masih ada Pemilik aktif');
+});
+t('Pengguna: reset password (sesi dicabut, wajib ganti, kunci percobaan dibersihkan), nonaktif tidak bisa login, shift terbuka menahan penonaktifan', function () {
+    [$o, $c] = fixtures();
+    [, $token] = Auth::login('kasir', PASSWORD);
+    for ($i = 0; $i < 5; $i++) {
+        try { Auth::login('kasir', 'ngawur'); } catch (AuthError $e) { }
+    }
+    throws(DomainError::class, fn() => UserService::resetPassword($o, 1, 'Sementara-123'), 'sendiri');
+    throws(DomainError::class, fn() => UserService::resetPassword($o, 2, 'pendek'), 'minimal');
+    UserService::resetPassword($o, 2, 'Sementara-456');
+    eq(Auth::userFromToken($token), null, 'sesi lama dicabut');
+    throws(AuthError::class, fn() => Auth::login('kasir', PASSWORD), 'salah');
+    [$u] = Auth::login('kasir', 'Sementara-456');
+    eq($u['must_change_password'], true, 'wajib ganti password');
+    eq(count_of('login_attempts'), 0, 'percobaan salah dibersihkan (reset + login berhasil)');
+    eq(str_contains(json_encode(Db::all('SELECT * FROM audit_log')), 'Sementara-456'), false, 'password tidak tercatat');
+    // shift terbuka
+    ShiftService::open(['id' => 2, 'name' => 'Kasir', 'role' => 'cashier'], 0);
+    throws(DomainError::class, fn() => UserService::setActive($o, 2, false), 'shift');
+    ShiftService::close(['id' => 2, 'name' => 'Kasir', 'role' => 'cashier'], 0);
+    [, $tok2] = Auth::login('kasir', 'Sementara-456');
+    UserService::setActive($o, 2, false);
+    eq(Auth::userFromToken($tok2), null, 'sesi dicabut saat dinonaktifkan');
+    throws(AuthError::class, fn() => Auth::login('kasir', 'Sementara-456'));
+    eq(Db::one('SELECT COUNT(*) c FROM users WHERE id = 2')['c'], 1, 'tidak dihapus');
+    UserService::setActive($o, 2, true);
+    Auth::login('kasir', 'Sementara-456');
+    eq(count(audits('user_reset_password')), 1, 'reset tercatat');
+});
+
+t('Race: dua Pemilik saling menurunkan bersamaan -> tetap ada minimal satu Pemilik aktif', function () {
+    [$o, $c] = fixtures();
+    $b = addUser($o, 'owner2', 'owner');
+    $r = spawnWorkers([
+        ['user_id' => 1, 'user_update' => (int) $b['id'], 'fields' => ['role' => 'cashier']],
+        ['user_id' => (int) $b['id'], 'user_update' => 1, 'fields' => ['role' => 'cashier']],
+    ]);
+    eq(count(array_filter($r, fn($x) => $x['ok'])), 1, 'tepat satu yang berhasil');
+    eq((int) Db::one("SELECT COUNT(*) c FROM users WHERE role = 'owner' AND active = 1")['c'], 1, 'tersisa satu Pemilik');
+});
+
 $failed = 0;
 foreach ($tests as $name => $fn) {
     try {

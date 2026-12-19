@@ -31,6 +31,11 @@ while (microtime(true) < $startAt) {
 }
 
 try {
+    if (isset($job['user_update'])) {
+        $r = \Kasirku\UserService::update($actor, (int) $job['user_update'], $job['fields']);
+        echo json_encode(['ok' => true, 'user' => $r]);
+        exit(0);
+    }
     if (!empty($job['barcode'])) {
         echo json_encode(['ok' => true, 'barcode' => \Kasirku\ProductService::generateBarcode($actor)['barcode']]);
         exit(0);

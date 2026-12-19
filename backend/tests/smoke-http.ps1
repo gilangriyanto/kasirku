@@ -84,6 +84,14 @@ try {
   $r = Call POST "/products/$prodId/active" @{ active = $false } $csrf $ow
   Check 'nonaktifkan produk -> 200, tidak dihapus' ($r.Code -eq 200 -and $r.Json.data.active -eq $false)
   $x = Invoke-WebRequest -Uri "http://127.0.0.1:$Port$Base/products/export" -WebSession $ow -UseBasicParsing
+  $r = Call POST '/users' @{ name = 'Kasir Dua'; username = 'kasir2'; role = 'cashier'; password = 'Sementara-123' } $csrf $ow
+  Check 'Pemilik membuat pengguna -> 200, tanpa password di respons' ($r.Code -eq 200 -and $r.Json.data.must_change_password -eq $true -and $r.Text -notmatch 'Sementara|password_hash') $r.Text
+  $r = Call POST '/users/1' @{ role = 'cashier' } $csrf $ow
+  Check 'menurunkan Pemilik terakhir -> 422' ($r.Code -eq 422 -and $r.Json.error -match 'terakhir')
+  $r = Call GET '/users' $null $null $ow
+  Check 'daftar pengguna' ($r.Code -eq 200 -and $r.Json.data.Count -ge 3)
+  $r = Call POST '/customers' @{ name = 'Pelanggan Uji'; price_group = 'kontraktor' } $csrf $ow
+  Check 'Pemilik membuat pelanggan -> 200' ($r.Code -eq 200 -and $r.Json.data.price_group -eq 'kontraktor')
   Check 'ekspor CSV produk -> text/csv + unduhan' ($x.StatusCode -eq 200 -and $x.Headers['Content-Type'] -match 'text/csv' -and $x.Headers['Content-Disposition'] -match 'attachment' -and $x.Content -match 'kode;barcode;nama')
   $csvText = "nama;harga_jual`nImpor Uji;1500`n"
   $r = Call POST '/products/import' @{ csv = $csvText; mode = 'preview' } $csrf $ow
@@ -130,6 +138,12 @@ try {
   Check 'kasir tidak melihat HPP' ($r.Code -eq 200 -and $null -eq $r.Json.data.items[0].cost -and $r.Json.data.total -ge 1)
   $r = Call POST '/products' @{ name = 'X'; price = 1000 } $kc $ks
   Check 'kasir membuat produk -> 403' ($r.Code -eq 403)
+  $r = Call GET '/users' $null $null $ks
+  Check 'kasir membuka daftar pengguna -> 403' ($r.Code -eq 403)
+  $r = Call POST '/users/1/password' @{ password = 'Sementara-123' } $kc $ks
+  Check 'kasir reset password -> 403' ($r.Code -eq 403)
+  $r = Call GET '/customers' $null $null $ks
+  Check 'kasir membaca pelanggan -> 200' ($r.Code -eq 200)
   $r = Call GET '/products?q=MCB&per_page=5' $null $null $ks
   Check 'pencarian + paginasi lewat query string' ($r.Code -eq 200 -and $r.Json.data.per_page -eq 5 -and $r.Json.data.items[0].code -eq 'M1')
   $r = Call POST '/purchases' @{ supplier_id = 1; status = 'paid'; items = @(@{ product_id = 1; qty = 1; unit_cost = 1 }) } $kc $ks

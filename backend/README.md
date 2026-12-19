@@ -106,3 +106,12 @@ Hasilnya sama; aman dijalankan bersamaan dengan pembersihan otomatis.
 - `GET products/export?delimiter=;` -> unduh CSV (UTF-8 + BOM, pemisah `;` atau `,`).
 - `POST products/import` `{csv, mode:'preview'|'commit', update_existing, confirm_token}`: pratinjau tidak menyimpan apa pun dan mengembalikan baris valid/error beserta alasan + `confirm_token`; `commit` hanya jalan dengan token dari pratinjau yang isinya identik, dalam satu transaksi (satu baris salah = tidak ada yang tersimpan).
 - Kolom: `kode, barcode, nama, kategori, satuan, harga_jual, harga_beli, desimal, stok_min, stok, harga_bertingkat, satuan_jual, aktif`. Wajib: nama, harga_jual. Harga bertingkat `10:11500|100:11000`, satuan jual `roll:100|dus:12`. Kolom `stok` hanya dipakai untuk produk baru.
+
+## Master data (Pemilik kecuali disebut lain)
+
+| Endpoint | Keterangan |
+|---|---|
+| `GET/POST categories`, `POST categories/{id}`, `/active`, `/delete` | juga `units`; GET boleh kasir |
+| `GET/POST customers`, `GET/POST customers/{id}`, `/active`, `/delete` | grup harga umum/teknisi/kontraktor; kasir boleh GET (dan POST bila `cashier_add_customer`=1) |
+| `GET/POST suppliers` (+ `/{id}`, `/active`, `/delete`) | Pemilik saja |
+| `GET/POST users`, `POST users/{id}` (nama, username, role), `POST users/{id}/password` `{password}`, `POST users/{id}/active` | password sementara diketik Pemilik; wajib diganti saat login; Pemilik terakhir terkunci |

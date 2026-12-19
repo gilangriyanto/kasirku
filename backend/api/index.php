@@ -23,6 +23,7 @@ use Kasirku\PinService;
 use Kasirku\Settings;
 use Kasirku\SettingsService;
 use Kasirku\ShiftService;
+use Kasirku\UserService;
 use Kasirku\StockService;
 use Kasirku\TooManyAttempts;
 
@@ -143,6 +144,12 @@ try {
         ['POST', '#^suppliers/(\d+)$#', fn($u, $p, $b) => MasterService::updateParty($u, 'suppliers', (int) $p[0], $b)],
         ['POST', '#^suppliers/(\d+)/active$#', fn($u, $p, $b) => MasterService::setActiveParty($u, 'suppliers', (int) $p[0], (bool) ($b['active'] ?? false))],
         ['POST', '#^suppliers/(\d+)/delete$#', fn($u, $p) => MasterService::deleteParty($u, 'suppliers', (int) $p[0])],
+        ['GET', '#^users$#', fn($u, $p, $b, $q) => UserService::list($u, $q)],
+        ['POST', '#^users$#', fn($u, $p, $b) => UserService::create($u, $b)],
+        ['GET', '#^users/(\d+)$#', fn($u, $p) => UserService::get($u, (int) $p[0])],
+        ['POST', '#^users/(\d+)$#', fn($u, $p, $b) => UserService::update($u, (int) $p[0], $b)],
+        ['POST', '#^users/(\d+)/password$#', fn($u, $p, $b) => UserService::resetPassword($u, (int) $p[0], (string) ($b['password'] ?? ''))],
+        ['POST', '#^users/(\d+)/active$#', fn($u, $p, $b) => UserService::setActive($u, (int) $p[0], (bool) ($b['active'] ?? false))],
         ['GET', '#^shifts/active$#', fn($u) => ['shift' => ShiftService::activeFor($u['id'])]],
         ['POST', '#^shifts/open$#', fn($u, $p, $b) => ShiftService::open($u, $b['opening_cash'] ?? null)],
         ['POST', '#^shifts/close$#', fn($u, $p, $b) => ShiftService::close($u, $b['counted_cash'] ?? null)],
