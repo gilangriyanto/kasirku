@@ -1,0 +1,175 @@
+<?php
+declare(strict_types=1);
+
+use Kasirku\Auth;
+use Kasirku\AuthError;
+use Kasirku\CashService;
+use Kasirku\CatalogService;
+use Kasirku\DebtService;
+use Kasirku\Db;
+use Kasirku\DomainError;
+use Kasirku\ForbiddenError;
+use Kasirku\Permissions;
+use Kasirku\PurchaseService;
+use Kasirku\SaleService;
+use Kasirku\Settings;
+use Kasirku\ShiftService;
+use Kasirku\StockService;
+use Kasirku\TooManyAttempts;
+
+require __DIR__ . '/bootstrap.php';
+
+function respond(int $status, array $data): void
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR);
+    exit;
+}
+
+function is_https(): bool
+{
+    return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+}
+
+function set_session_cookie(string $token, int $expires): void
+{
+    setcookie(Auth::COOKIE, $token, [
+        'expires' => $expires,
+        'path' => '/',
+        'secure' => is_https(),
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+$debug = false;
+try {
+    $cfg = kasirku_load_config();
+    $debug = (bool) ($cfg['debug'] ?? false);
+    Db::connect($cfg['db']);
+
+    // ---- path & body ----
+    $path = $_GET['r'] ?? null;
+    if ($path === null) {
+        $uri = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/';
+        $base = rtrim(str_replace('\\', '/', dirname((string) $_SERVER['SCRIPT_NAME'])), '/');
+        $path = $base !== '' && strncmp($uri, $base, strlen($base)) === 0 ? substr($uri, strlen($base)) : $uri;
+    }
+    $path = trim((string) $path, '/');
+    if (str_starts_with($path, 'index.php')) {
+        $path = trim(substr($path, 9), '/');
+    }
+    $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+
+    $body = [];
+    if ($method === 'POST') {
+        $raw = file_get_contents('php://input');
+        if ($raw !== false && strlen($raw) > 1_500_000) {
+            respond(413, ['error' => 'Permintaan terlalu besar.']);
+        }
+        if ($raw !== false && $raw !== '') {
+            $body = json_decode($raw, true);
+            if (!is_array($body)) {
+                respond(400, ['error' => 'Format JSON tidak valid.']);
+            }
+        }
+    }
+
+    // ---- daftar endpoint: [metode, pola, handler(user, params, body)] ----
+    $routes = [
+        ['POST', '#^auth/login$#', null],
+        ['GET', '#^auth/me$#', fn($u) => ['user' => $u, 'shift' => ShiftService::activeFor($u['id'])]],
+        ['POST', '#^auth/logout$#', null],
+        ['POST', '#^auth/password$#', null],
+
+        ['GET', '#^settings$#', fn($u) => Settings::all()],
+        ['GET', '#^products$#', fn($u) => CatalogService::products($u)],
+
+        ['GET', '#^shifts/active$#', fn($u) => ['shift' => ShiftService::activeFor($u['id'])]],
+        ['POST', '#^shifts/open$#', fn($u, $p, $b) => ShiftService::open($u, $b['opening_cash'] ?? null)],
+        ['POST', '#^shifts/close$#', fn($u, $p, $b) => ShiftService::close($u, $b['counted_cash'] ?? null)],
+
+        ['POST', '#^sales$#', fn($u, $p, $b) => SaleService::checkout($u, $b)],
+        ['GET', '#^sales/(\d+)$#', function ($u, $p) {
+            Permissions::require($u, 'sale.read');
+            return SaleService::get((int) $p[0]) ?? throw new DomainError('Transaksi tidak ditemukan.');
+        }],
+        ['POST', '#^sales/items/(\d+)/return$#', fn($u, $p, $b) => SaleService::returnItem($u, (int) $p[0], $b['qty'] ?? null, (string) ($b['note'] ?? ''))],
+
+        ['POST', '#^purchases$#', fn($u, $p, $b) => PurchaseService::create($u, $b)],
+        ['POST', '#^purchases/items/(\d+)/return$#', fn($u, $p, $b) => PurchaseService::returnItem($u, (int) $p[0], $b['qty'] ?? null)],
+
+        ['POST', '#^stock/adjust$#', fn($u, $p, $b) => StockService::adjust($u, (int) ($b['product_id'] ?? 0), $b['qty'] ?? null, (string) ($b['reason'] ?? ''))],
+        ['POST', '#^stock/counts$#', fn($u) => StockService::createCount($u)],
+        ['POST', '#^stock/counts/(\d+)/save$#', fn($u, $p, $b) => StockService::saveCount($u, (int) $p[0], (array) ($b['rows'] ?? []), (bool) ($b['final'] ?? false))],
+
+        ['POST', '#^debts/customers/(\d+)/pay$#', fn($u, $p, $b) => DebtService::payCustomer($u, (int) $p[0], $b['amount'] ?? null, (string) ($b['method'] ?? 'cash'))],
+        ['POST', '#^debts/suppliers/(\d+)/pay$#', fn($u, $p, $b) => DebtService::paySupplier($u, (int) $p[0], $b['amount'] ?? null, (string) ($b['method'] ?? 'cash'))],
+
+        ['POST', '#^cash$#', fn($u, $p, $b) => ['id' => CashService::manual($u, (string) ($b['direction'] ?? ''), (string) ($b['category'] ?? ''), (string) ($b['note'] ?? ''), $b['amount'] ?? null)]],
+        ['POST', '#^cash/(\d+)/reverse$#', fn($u, $p, $b) => ['id' => CashService::reverse($u, (int) $p[0], (string) ($b['reason'] ?? ''))]],
+    ];
+
+    $matched = null;
+    $params = [];
+    $pathKnown = false;
+    foreach ($routes as $i => [$m, $pattern]) {
+        if (preg_match($pattern, $path, $mm)) {
+            $pathKnown = true;
+            if ($m === $method) {
+                $matched = $i;
+                $params = array_slice($mm, 1);
+                break;
+            }
+        }
+    }
+    if ($matched === null) {
+        respond($pathKnown ? 405 : 404, ['error' => $pathKnown ? 'Metode tidak diizinkan.' : 'Endpoint tidak ditemukan.']);
+    }
+
+    // ---- endpoint tanpa sesi / khusus sesi ----
+    if ($path === 'auth/login') {
+        [$user, $token] = Auth::login((string) ($body['username'] ?? ''), (string) ($body['password'] ?? ''));
+        set_session_cookie($token, time() + 12 * 3600);
+        respond(200, ['data' => ['user' => $user]]);
+    }
+
+    $user = Auth::currentUser();
+    if ($user === null) {
+        throw new AuthError('Silakan login terlebih dahulu.');
+    }
+    if ($method !== 'GET') {
+        Auth::checkCsrf($user);
+    }
+
+    if ($path === 'auth/logout') {
+        Auth::logout((string) ($_COOKIE[Auth::COOKIE] ?? ''));
+        set_session_cookie('', time() - 3600);
+        respond(200, ['data' => ['ok' => true]]);
+    }
+    if ($path === 'auth/password') {
+        Auth::changePassword($user, (string) ($body['current'] ?? ''), (string) ($body['new'] ?? ''), (string) ($_COOKIE[Auth::COOKIE] ?? ''));
+        respond(200, ['data' => ['ok' => true]]);
+    }
+
+    // Akun dengan password awal wajib menggantinya dulu
+    if ($user['must_change_password'] && $path !== 'auth/me') {
+        respond(403, ['error' => 'Anda harus mengganti password terlebih dahulu.', 'code' => 'must_change_password']);
+    }
+
+    $result = ($routes[$matched][2])($user, $params, $body);
+    respond(200, ['data' => $result]);
+} catch (AuthError $e) {
+    respond(401, ['error' => $e->getMessage()]);
+} catch (ForbiddenError $e) {
+    respond(403, ['error' => $e->getMessage()]);
+} catch (TooManyAttempts $e) {
+    respond(429, ['error' => $e->getMessage()]);
+} catch (DomainError $e) {
+    respond(422, ['error' => $e->getMessage()]);
+} catch (Throwable $e) {
+    error_log('[kasirku] ' . $e::class . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    respond(500, ['error' => $debug ? $e->getMessage() : 'Terjadi kesalahan pada server.']);
+}

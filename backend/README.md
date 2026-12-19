@@ -1,0 +1,81 @@
+# KasirKu Backend (PHP + MySQL, untuk shared hosting)
+
+API JSON tanpa framework dan tanpa Composer: cukup di-upload lewat File Manager/FTP.
+
+**Kebutuhan hosting:** PHP **8.0+** (ekstensi `pdo_mysql`, `mbstring`), MySQL 5.7+/MariaDB 10.3+, HTTPS aktif (SSL gratis dari cPanel/AutoSSL).
+
+## Struktur
+
+```
+backend/
+  database/schema.sql     skema database (impor sekali)
+  api/                    -> diunggah ke public_html/api
+    index.php             router + endpoint
+    bootstrap.php         autoload + pencarian config
+    config.sample.php     contoh konfigurasi
+    src/                  logika bisnis (dilindungi .htaccess)
+  tools/make-owner.php    membuat SQL akun Pemilik pertama (dijalankan di komputer sendiri)
+  tests/run.php           tes aturan bisnis (butuh MySQL khusus tes)
+```
+
+## Deploy ke shared hosting (cPanel)
+
+1. **Buat database**: cPanel → *MySQL Databases* → buat database + user, beri semua hak (ALL PRIVILEGES).
+2. **Impor skema**: phpMyAdmin → pilih database → *Import* → `backend/database/schema.sql`.
+3. **Buat akun Pemilik** di komputer Anda (butuh PHP lokal, mis. XAMPP/Laragon):
+   ```
+   php backend/tools/make-owner.php "Nama Pemilik" username "PasswordSementara123"
+   ```
+   Jalankan SQL yang tercetak di tab *SQL* phpMyAdmin. Password itu hanya sementara — sistem memaksa menggantinya saat login pertama.
+4. **Pilih versi PHP**: cPanel → *Select PHP Version* → 8.1 atau lebih baru, pastikan `pdo_mysql` dan `mbstring` tercentang.
+5. **Upload** isi `backend/api/` ke `public_html/api/` (termasuk `.htaccess` dan `src/.htaccess`; aktifkan *Show Hidden Files*).
+6. **Konfigurasi**: salin `config.sample.php` menjadi `config.php`, isi data database. Lebih aman: taruh sebagai `kasirku-config.php` **satu folder di atas `public_html`** (otomatis terbaca).
+7. **Uji**: buka `https://domain-anda/api/auth/me` → harus muncul JSON `{"error":"Silakan login terlebih dahulu."}` (status 401). Jika muncul error 500, set `'debug' => true` sementara di config untuk melihat penyebabnya, lalu kembalikan ke `false`.
+   Jika `/api/auth/me` 404 padahal `index.php` ada (hosting tanpa mod_rewrite), pakai bentuk `https://domain-anda/api/index.php?r=auth/me`.
+
+## Backup (wajib)
+
+Atur cron di cPanel (*Cron Jobs*), contoh harian jam 23.30:
+
+```
+30 23 * * * mysqldump -u USER -pPASSWORD NAMA_DB | gzip > $HOME/backup/kasirku-$(date +\%F).sql.gz
+```
+
+Unduh/salin folder `backup` ke tempat lain secara berkala. Aktifkan juga backup otomatis dari penyedia hosting.
+
+## Menjalankan tes
+
+Buat database kosong khusus tes (namanya **harus berakhiran `_test`**; tes menghapus semua tabel di dalamnya):
+
+```
+set KASIRKU_TEST_DB_NAME=kasirku_test
+set KASIRKU_TEST_DB_USER=root
+php backend/tests/run.php
+```
+
+## API (ringkas)
+
+Semua respons JSON: sukses `{"data": ...}`, gagal `{"error": "pesan"}`.
+Metode selain GET wajib header `X-CSRF-Token` (nilainya dari respons login / `auth/me`).
+Akun dengan password sementara hanya bisa mengakses `auth/me` dan `auth/password` sampai password diganti.
+
+| Endpoint | Hak akses |
+|---|---|
+| `POST auth/login` `{username,password}`, `POST auth/logout`, `GET auth/me`, `POST auth/password` `{current,new}` | — / login |
+| `GET products`, `GET settings`, `GET shifts/active`, `GET sales/{id}` | login |
+| `POST shifts/open` `{opening_cash}`, `POST shifts/close` `{counted_cash}` | kasir, pemilik |
+| `POST sales` `{items:[{product_id,qty}], method, received, customer_id, discount_type, discount_value}` | kasir, pemilik (diskon: pemilik) |
+| `POST debts/customers/{id}/pay` `{amount,method}` | kasir, pemilik |
+| `POST sales/items/{id}/return` `{qty}` | pemilik |
+| `POST purchases`, `POST purchases/items/{id}/return`, `POST debts/suppliers/{id}/pay` | pemilik |
+| `POST stock/adjust`, `POST stock/counts`, `POST stock/counts/{id}/save` | pemilik |
+| `POST cash`, `POST cash/{id}/reverse` | pemilik |
+
+## Aturan penting
+
+- Uang = bilangan bulat rupiah. Kuantitas = desimal 3 angka (meter/kg); produk non-curah hanya boleh bulat.
+- Semua perubahan stok/kas/hutang terjadi dalam satu transaksi database; error = semuanya dibatalkan.
+- Hak akses dicek **di server** (`Permissions` di `src/Support.php`), bukan hanya di tampilan.
+- Buku kas append-only: tidak ada edit/hapus, hanya entri koreksi pembalik.
+- Saldo bon/hutang dihitung dari faktur terbuka, tidak disimpan sebagai angka terpisah.
+- Perubahan skema berikutnya: tambahkan file `backend/database/migrations/NNN_nama.sql`, jangan edit `schema.sql` yang sudah dipakai di produksi.

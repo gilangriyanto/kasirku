@@ -1,0 +1,258 @@
+<?php
+declare(strict_types=1);
+
+namespace Kasirku;
+
+final class SaleService
+{
+    public const METHODS = ['cash', 'qris', 'transfer', 'bon'];
+
+    /**
+     * Input: items[{product_id, qty, discount?}], customer_id?, method, received?,
+     *        discount_type ('rp'|'percent'), discount_value, note?
+     */
+    public static function checkout(array $actor, array $in): array
+    {
+        Permissions::require($actor, 'sale.create');
+        return Db::tx(function () use ($actor, $in) {
+            $isOwner = $actor['role'] === 'owner';
+            $method = (string) ($in['method'] ?? '');
+            if (!in_array($method, self::METHODS, true)) {
+                throw new DomainError('Metode pembayaran tidak valid.');
+            }
+            $raw = $in['items'] ?? null;
+            if (!is_array($raw) || !$raw) {
+                throw new DomainError('Keranjang masih kosong.');
+            }
+
+            $want = [];
+            foreach ($raw as $it) {
+                if (!is_array($it)) {
+                    throw new DomainError('Item keranjang tidak valid.');
+                }
+                $pid = (int) ($it['product_id'] ?? 0);
+                if ($pid <= 0) {
+                    throw new DomainError('Produk tidak valid.');
+                }
+                $q = Num::milli($it['qty'] ?? null);
+                if ($q <= 0) {
+                    throw new DomainError('Jumlah harus lebih dari 0.');
+                }
+                $d = Num::money($it['discount'] ?? 0, 'Diskon item');
+                if ($d < 0) {
+                    throw new DomainError('Diskon tidak boleh minus.');
+                }
+                if ($d > 0 && !$isOwner) {
+                    throw new ForbiddenError('Diskon hanya dapat diberikan oleh Pemilik.');
+                }
+                $want[$pid] ??= ['q' => 0, 'd' => 0];
+                $want[$pid]['q'] += $q;
+                $want[$pid]['d'] += $d;
+            }
+
+            $shift = ShiftService::activeFor((int) $actor['id']);
+            if (!$shift && Settings::bool('require_shift', true)) {
+                throw new DomainError('Buka shift kasir terlebih dahulu.');
+            }
+
+            $customerId = null;
+            if (!empty($in['customer_id'])) {
+                $customerId = (int) $in['customer_id'];
+                if (!Db::one('SELECT id FROM customers WHERE id = ? AND active = 1', [$customerId])) {
+                    throw new DomainError('Pelanggan tidak ditemukan.');
+                }
+            }
+            if ($method === 'bon' && !$customerId) {
+                throw new DomainError('Pilih pelanggan untuk pembayaran bon.');
+            }
+
+            $ids = array_keys($want);
+            sort($ids);
+            $products = Db::lockProducts($ids);
+            $lines = [];
+            $subtotal = 0;
+            foreach ($ids as $pid) {
+                $p = $products[$pid] ?? null;
+                if (!$p || !(int) $p['active']) {
+                    throw new DomainError('Produk tidak ditemukan atau sudah nonaktif.');
+                }
+                $q = $want[$pid]['q'];
+                if (!(int) $p['allow_decimal'] && $q % 1000 !== 0) {
+                    throw new DomainError($p['name'] . ' hanya dapat dijual dalam jumlah bulat.');
+                }
+                if ($q > Num::milli($p['stock'])) {
+                    throw new DomainError('Stok ' . $p['name'] . ' tidak mencukupi.');
+                }
+                $tier = Db::one(
+                    'SELECT price FROM price_tiers WHERE product_id = ? AND min_qty <= ? ORDER BY min_qty DESC LIMIT 1',
+                    [$pid, Num::str($q)]
+                );
+                $price = $tier ? (int) $tier['price'] : (int) $p['price'];
+                $gross = Num::line($price, $q);
+                $d = $want[$pid]['d'];
+                if ($d > $gross) {
+                    throw new DomainError('Diskon melebihi harga produk.');
+                }
+                $net = $gross - $d;
+                $subtotal += $net;
+                $lines[] = ['p' => $p, 'q' => $q, 'price' => $price, 'd' => $d, 'net' => $net];
+            }
+
+            // Diskon transaksi
+            $type = (string) ($in['discount_type'] ?? 'rp');
+            $dv = $in['discount_value'] ?? 0;
+            if (!is_numeric($dv) || (float) $dv < 0) {
+                throw new DomainError('Diskon tidak valid.');
+            }
+            if ((float) $dv > 0 && !$isOwner) {
+                throw new ForbiddenError('Diskon hanya dapat diberikan oleh Pemilik.');
+            }
+            if ($type === 'percent') {
+                if ((float) $dv > 100) {
+                    throw new DomainError('Diskon melebihi subtotal.');
+                }
+                $reduction = (int) round($subtotal * (float) $dv / 100);
+            } elseif ($type === 'rp') {
+                $reduction = Num::money($dv, 'Diskon');
+                if ($reduction > $subtotal) {
+                    throw new DomainError('Diskon melebihi subtotal.');
+                }
+            } else {
+                throw new DomainError('Jenis diskon tidak valid.');
+            }
+            $net = $subtotal - $reduction;
+            $tax = Settings::bool('tax_enabled') ? (int) round($net * Settings::int('tax_rate', 11) / 100) : 0;
+            $total0 = $net + $tax;
+            $step = Settings::int('rounding', 0);
+            $total = $step > 0 ? (int) (round($total0 / $step) * $step) : $total0;
+            $rounding = $total - $total0;
+
+            if ($method === 'cash') {
+                $received = Num::money($in['received'] ?? 0, 'Uang diterima');
+                if ($received < $total) {
+                    throw new DomainError('Uang diterima belum mencukupi.');
+                }
+            } elseif ($method === 'bon') {
+                $received = 0;
+            } else {
+                $received = $total;
+            }
+            $change = $method === 'cash' ? $received - $total : 0;
+
+            $now = Db::now();
+            $invoice = Counter::number('INV');
+            $due = $method === 'bon' ? date('Y-m-d', strtotime('+' . max(0, Settings::int('bon_due_days', 14)) . ' days')) : null;
+            $saleId = Db::insert(
+                'INSERT INTO sales (invoice_no, sold_at, cashier_id, cashier_name, customer_id, shift_id, method, subtotal, discount, tax, rounding, total, received, change_amount, due_date, note)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                [
+                    $invoice, $now, $actor['id'], $actor['name'], $customerId, $shift['id'] ?? null, $method,
+                    $subtotal, $reduction, $tax, $rounding, $total, $received, $change, $due,
+                    substr(trim((string) ($in['note'] ?? '')), 0, 255),
+                ]
+            );
+
+            // Alokasi total akhir ke tiap baris (kumulatif, jumlahnya selalu pas = total)
+            $cumNet = 0;
+            $cumPaid = 0;
+            foreach ($lines as $l) {
+                $cumNet += $l['net'];
+                $target = $subtotal > 0 ? (int) round($total * $cumNet / $subtotal) : 0;
+                $paidLine = $target - $cumPaid;
+                $cumPaid = $target;
+                $p = $l['p'];
+                Db::insert(
+                    'INSERT INTO sale_items (sale_id, product_id, product_code, product_name, qty, unit_price, unit_cost, discount, line_total, paid_line)
+                     VALUES (?,?,?,?,?,?,?,?,?,?)',
+                    [$saleId, $p['id'], $p['code'], $p['name'], Num::str($l['q']), $l['price'], $p['cost'], $l['d'], $l['net'], $paidLine]
+                );
+                Db::run('UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ?', [Num::str($l['q']), $now, $p['id']]);
+                Db::run(
+                    "INSERT INTO stock_movements (product_id, qty, type, ref_type, ref_id, note, user_id, created_at) VALUES (?,?, 'sale', 'sale', ?, ?, ?, ?)",
+                    [$p['id'], Num::str(-$l['q']), $saleId, $invoice, $actor['id'], $now]
+                );
+            }
+
+            if ($method === 'cash') {
+                CashService::system('in', 'Penjualan Tunai', $invoice, $total, $shift['id'] ?? null, 'sale', $saleId, (int) $actor['id']);
+            }
+            Audit::log($actor, 'sale_create', 'sale', $saleId, null, ['invoice' => $invoice, 'total' => $total, 'method' => $method]);
+            return self::get($saleId);
+        });
+    }
+
+    public static function get(int $id): ?array
+    {
+        $s = Db::one('SELECT * FROM sales WHERE id = ?', [$id]);
+        if (!$s) {
+            return null;
+        }
+        $s['items'] = Db::all('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id', [$id]);
+        return $s;
+    }
+
+    /** Retur satu item penjualan (hanya Pemilik). */
+    public static function returnItem(array $actor, int $saleItemId, mixed $qtyIn, string $note = ''): array
+    {
+        Permissions::require($actor, 'sale.return');
+        return Db::tx(function () use ($actor, $saleItemId, $qtyIn, $note) {
+            $item = Db::one('SELECT * FROM sale_items WHERE id = ? FOR UPDATE', [$saleItemId]);
+            if (!$item) {
+                throw new DomainError('Item transaksi tidak ditemukan.');
+            }
+            $sale = Db::one('SELECT * FROM sales WHERE id = ? FOR UPDATE', [$item['sale_id']]);
+            if (!$sale || $sale['status'] !== 'completed') {
+                throw new DomainError('Transaksi tidak dapat diretur.');
+            }
+            $products = Db::lockProducts([(int) $item['product_id']]);
+            $product = $products[(int) $item['product_id']] ?? null;
+            if (!$product) {
+                throw new DomainError('Produk tidak ditemukan.');
+            }
+
+            $q = Num::milli($qtyIn);
+            $soldQ = Num::milli($item['qty']);
+            $retQ = Num::milli($item['returned_qty']);
+            if ($q <= 0 || $q > $soldQ - $retQ) {
+                throw new DomainError('Jumlah retur melebihi jumlah yang dibeli.');
+            }
+            if (!(int) $product['allow_decimal'] && $q % 1000 !== 0) {
+                throw new DomainError('Jumlah retur harus bilangan bulat.');
+            }
+
+            $paid = (int) $item['paid_line'];
+            $already = (int) $item['refunded_amount'];
+            $refund = ($retQ + $q === $soldQ) ? $paid - $already : (int) round($paid * $q / $soldQ);
+            $refund = max(0, min($refund, $paid - $already));
+
+            $debtReduction = 0;
+            if ($sale['method'] === 'bon') {
+                $outstanding = max(0, (int) $sale['total'] - (int) $sale['returned_total'] - (int) $sale['paid_total']);
+                $debtReduction = min($refund, $outstanding);
+            }
+            $cashRefund = $refund - $debtReduction;
+            $now = Db::now();
+            $shift = ShiftService::activeFor((int) $actor['id']);
+
+            Db::run(
+                'UPDATE sale_items SET returned_qty = returned_qty + ?, refunded_amount = refunded_amount + ? WHERE id = ?',
+                [Num::str($q), $refund, $saleItemId]
+            );
+            Db::run('UPDATE sales SET returned_total = returned_total + ? WHERE id = ?', [$refund, $sale['id']]);
+            Db::run('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?', [Num::str($q), $now, $product['id']]);
+            Db::run(
+                "INSERT INTO stock_movements (product_id, qty, type, ref_type, ref_id, note, user_id, created_at) VALUES (?,?, 'sale_return', 'sale', ?, ?, ?, ?)",
+                [$product['id'], Num::str($q), $sale['id'], $sale['invoice_no'], $actor['id'], $now]
+            );
+            Db::run(
+                'INSERT INTO sale_returns (sale_id, sale_item_id, qty, refund_amount, debt_reduction, cash_refund, note, user_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+                [$sale['id'], $saleItemId, Num::str($q), $refund, $debtReduction, $cashRefund, substr(trim($note), 0, 255), $actor['id'], $now]
+            );
+            if ($cashRefund > 0 && in_array($sale['method'], ['cash', 'bon'], true)) {
+                CashService::system('out', 'Retur Penjualan', $sale['invoice_no'], $cashRefund, $shift['id'] ?? null, 'sale_return', (int) $sale['id'], (int) $actor['id']);
+            }
+            Audit::log($actor, 'sale_return', 'sale', (int) $sale['id'], null, ['item' => $saleItemId, 'qty' => Num::str($q), 'refund' => $refund]);
+            return ['refund' => $refund, 'debt_reduction' => $debtReduction, 'cash_refund' => $cashRefund];
+        });
+    }
+}
