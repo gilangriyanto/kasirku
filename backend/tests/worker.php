@@ -31,6 +31,10 @@ while (microtime(true) < $startAt) {
 }
 
 try {
+    if (!empty($job['barcode'])) {
+        echo json_encode(['ok' => true, 'barcode' => \Kasirku\ProductService::generateBarcode($actor)['barcode']]);
+        exit(0);
+    }
     if (isset($job['void'])) {
         $r = SaleService::void($actor, (int) $job['void'], (string) ($job['reason'] ?? 'uji'));
         echo json_encode(['ok' => true, 'void' => $r]);

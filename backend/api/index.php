@@ -4,7 +4,6 @@ declare(strict_types=1);
 use Kasirku\Auth;
 use Kasirku\AuthError;
 use Kasirku\CashService;
-use Kasirku\CatalogService;
 use Kasirku\ConflictError;
 use Kasirku\Idempotency;
 use Kasirku\DebtService;
@@ -16,6 +15,7 @@ use Kasirku\PurchaseService;
 use Kasirku\SaleService;
 use Kasirku\Maintenance;
 use Kasirku\PinRequiredError;
+use Kasirku\ProductService;
 use Kasirku\PinService;
 use Kasirku\Settings;
 use Kasirku\SettingsService;
@@ -108,7 +108,12 @@ try {
 
         ['GET', '#^settings$#', fn($u) => Settings::all()],
         ['POST', '#^settings$#', fn($u, $p, $b) => SettingsService::update($u, $b)],
-        ['GET', '#^products$#', fn($u) => CatalogService::products($u)],
+        ['GET', '#^products$#', fn($u, $p, $b, $q) => ProductService::list($u, $q)],
+        ['POST', '#^products$#', fn($u, $p, $b) => ProductService::create($u, $b)],
+        ['POST', '#^products/barcode$#', fn($u) => ProductService::generateBarcode($u)],
+        ['GET', '#^products/(\d+)$#', fn($u, $p) => ProductService::get($u, (int) $p[0])],
+        ['POST', '#^products/(\d+)$#', fn($u, $p, $b) => ProductService::update($u, (int) $p[0], $b)],
+        ['POST', '#^products/(\d+)/active$#', fn($u, $p, $b) => ProductService::setActive($u, (int) $p[0], (bool) ($b['active'] ?? false))],
 
         ['GET', '#^shifts/active$#', fn($u) => ['shift' => ShiftService::activeFor($u['id'])]],
         ['POST', '#^shifts/open$#', fn($u, $p, $b) => ShiftService::open($u, $b['opening_cash'] ?? null)],
@@ -137,6 +142,8 @@ try {
     ];
 
     $matched = null;
+    $query = $_GET;
+    unset($query['r']);
     $params = [];
     $pathKnown = false;
     foreach ($routes as $i => [$m, $pattern]) {
@@ -185,7 +192,7 @@ try {
 
     $handler = $routes[$matched][2];
     if ($method === 'GET') {
-        respond(200, ['data' => $handler($user, $params, $body)]);
+        respond(200, ['data' => $handler($user, $params, $body, $query)]);
     }
 
     // Semua operasi yang mengubah data wajib punya Idempotency-Key (kecuali auth/*, ditangani di atas).
@@ -201,7 +208,7 @@ try {
         $user,
         $key,
         Idempotency::fingerprint($method, $path, $raw),
-        fn() => $handler($user, $params, $body)
+        fn() => $handler($user, $params, $body, $query)
     );
     if ($replay) {
         header('Idempotent-Replay: true');

@@ -902,6 +902,202 @@ t('Pembersihan: idempotency key > 7 hari, sesi kedaluwarsa, percobaan lama dihap
     });
 });
 
+// ---------- Data master: produk (Langkah 2B-1) ----------
+
+use Kasirku\ProductService;
+
+function newProduct(array $o, array $over = []): array
+{
+    return ProductService::create($o, $over + ['name' => 'Kabel NYY 4x10', 'price' => 12000, 'cost' => 8000, 'allow_decimal' => true]);
+}
+
+t('Produk: buat lengkap (kategori, satuan, tier, satuan jual, barcode, stok awal) dan terbaca benar', function () {
+    [$o, $c] = fixtures();
+    Db::run("INSERT INTO categories (id, name) VALUES (1,'Kabel')");
+    Db::run("INSERT INTO units (id, name) VALUES (1,'meter')");
+    $p = newProduct($o, [
+        'code' => 'KBL-001', 'barcode' => '8991234567890', 'category_id' => 1, 'unit_id' => 1, 'min_stock' => '20', 'stock' => '150.5',
+        'tiers' => [['min_qty' => 100, 'price' => 11000], ['min_qty' => 10, 'price' => 11500]],
+        'sell_units' => [['name' => 'roll', 'factor' => 100]],
+    ]);
+    eq($p['code'], 'KBL-001', 'kode');
+    eq($p['category'], 'Kabel', 'kategori');
+    eq($p['unit'], 'meter', 'satuan dasar');
+    eq($p['stock'], '150.500', 'stok awal');
+    eq(array_column($p['tiers'], 'min_qty'), ['10.000', '100.000'], 'tier terurut');
+    eq($p['sell_units'][0]['factor'], '100.000', 'faktor roll');
+    eq($p['cost'], '8000.00', 'Pemilik melihat HPP');
+    eq(isset(ProductService::get($c, (int) $p['id'])['cost']), false, 'kasir tidak melihat HPP');
+    eq((int) Db::one("SELECT COUNT(*) c FROM stock_movements WHERE type='initial' AND product_id = ?", [$p['id']])['c'], 1, 'mutasi stok awal');
+    eq(count(audits('product_create')), 1, 'tercatat');
+    $auto = newProduct($o, ['name' => 'Tanpa kode']);
+    eq(preg_match('/^P\d{6}$/', $auto['code']), 1, 'kode otomatis');
+});
+
+t('Produk: validasi ditolak (desimal pada produk bulat, harga/faktor nol atau minus, ganda, format)', function () {
+    [$o, $c] = fixtures();
+    $bad = function (array $over, string $contains) use ($o) {
+        throws(DomainError::class, fn() => ProductService::create($o, $over + ['name' => 'X', 'price' => 1000, 'cost' => 500, 'allow_decimal' => false, 'code' => 'ZZ' . random_int(1000, 9999)]), $contains);
+    };
+    $bad(['stock' => '1.5'], 'bulat');
+    $bad(['min_stock' => '0.5'], 'bulat');
+    $bad(['tiers' => [['min_qty' => '2.5', 'price' => 900]]], 'bulat');
+    $bad(['sell_units' => [['name' => 'dus', 'factor' => '12.5']]], 'bulat');
+    $bad(['price' => 0], 'lebih dari 0');
+    $bad(['price' => -5], 'lebih dari 0');
+    $bad(['cost' => -1], 'minus');
+    $bad(['stock' => -1], 'minus');
+    $bad(['min_stock' => -1], 'minus');
+    $bad(['tiers' => [['min_qty' => 5, 'price' => 0]]], 'lebih dari 0');
+    $bad(['tiers' => [['min_qty' => 0, 'price' => 900]]], 'lebih dari 0');
+    $bad(['tiers' => [['min_qty' => 5, 'price' => 900], ['min_qty' => 5, 'price' => 800]]], 'dua kali');
+    $bad(['sell_units' => [['name' => 'dus', 'factor' => 0]]], 'lebih dari 0');
+    $bad(['sell_units' => [['name' => 'dus', 'factor' => -2]]], 'lebih dari 0');
+    $bad(['sell_units' => [['name' => 'dus', 'factor' => 12], ['name' => 'DUS', 'factor' => 6]]], 'dua kali');
+    $bad(['name' => '  '], 'Nama');
+    $bad(['barcode' => 'ab c'], 'Barcode');
+    $bad(['code' => 'ada spasi'], 'spasi');
+    $bad(['category_id' => 999], 'Kategori');
+    $bad(['price' => '12.5'], 'bulat');
+    ProductService::create($o, ['name' => 'Asli', 'price' => 1000, 'code' => 'DUP-1', 'barcode' => '1111222233334']);
+    throws(DomainError::class, fn() => ProductService::create($o, ['name' => 'Kembar', 'price' => 1000, 'code' => 'DUP-1']), 'Kode');
+    throws(DomainError::class, fn() => ProductService::create($o, ['name' => 'Kembar', 'price' => 1000, 'code' => 'DUP-2', 'barcode' => '1111222233334']), 'Barcode');
+    eq(count_of('products') , 3, 'hanya produk fixtures + satu yang valid');
+    // role salah
+    throws(ForbiddenError::class, fn() => ProductService::create($c, ['name' => 'X', 'price' => 1000]));
+});
+
+t('Produk: kasir tidak bisa mengubah/menonaktifkan/membuat barcode', function () {
+    [$o, $c] = fixtures();
+    throws(ForbiddenError::class, fn() => ProductService::update($c, 1, ['price' => 1]));
+    throws(ForbiddenError::class, fn() => ProductService::setActive($c, 1, false));
+    throws(ForbiddenError::class, fn() => ProductService::generateBarcode($c));
+    eq(Db::one('SELECT price FROM products WHERE id = 1')['price'], 5000, 'harga utuh');
+});
+
+t('Barcode internal EAN-13 berawalan 2: 13 digit, check digit benar, tidak ganda', function () {
+    [$o, $c] = fixtures();
+    $seen = [];
+    for ($i = 0; $i < 25; $i++) {
+        $b = ProductService::generateBarcode($o)['barcode'];
+        eq(preg_match('/^2\d{12}$/', $b), 1, 'format');
+        eq((int) $b[12], ProductService::ean13Check(substr($b, 0, 12)), 'check digit');
+        $seen[$b] = true;
+        if ($i % 5 === 0) {
+            newProduct($o, ['barcode' => $b, 'code' => "G$i"]);
+        }
+    }
+    eq(count($seen), 25, 'unik');
+    eq(ProductService::ean13Check('400638133393'), 1, 'contoh EAN-13 baku 4006381333931');
+    // dua pembuat bersamaan tidak menghasilkan kode sama (lewat counter)
+    $r = spawnWorkers(array_map(fn() => ['user_id' => 1, 'barcode' => true], range(1, 4)));
+    $codes = array_column($r, 'barcode');
+    eq(count(array_unique($codes)), 4, 'paralel tetap unik');
+});
+
+t('Produk: perubahan harga & stok minimum tercatat sebelum/sesudah; tanpa perubahan tidak mencatat', function () {
+    [$o, $c] = fixtures();
+    ProductService::update($o, 1, ['price' => 5500, 'cost' => '3100', 'tiers' => [['min_qty' => 50, 'price' => 4800]], 'min_stock' => 10]);
+    $a = audits('product_price_change');
+    eq(count($a), 1, 'perubahan harga');
+    $b = json_decode($a[0]['before_json'], true);
+    $f = json_decode($a[0]['after_json'], true);
+    eq([$b['price'], $f['price']], [5000, 5500], 'harga sebelum/sesudah');
+    eq($f['tiers'][0]['price'], 4800, 'tier sesudah');
+    eq($b['tiers'][0]['price'], 4500, 'tier sebelum');
+    $m = audits('product_min_stock_change');
+    eq(count($m), 1, 'stok minimum');
+    eq(json_decode($m[0]['after_json'], true)['min_stock'], '10.000', 'nilai baru');
+    $n = count_of('audit_log');
+    ProductService::update($o, 1, ['price' => 5500, 'name' => 'Kabel NYM 2x1.5']);
+    eq(count_of('audit_log'), $n, 'tidak ada perubahan: tidak ada catatan');
+    ProductService::update($o, 1, ['name' => 'Kabel NYM 2x2.5']);
+    eq(count(audits('product_update')), 1, 'ganti nama tercatat sebagai product_update');
+    eq(stock(1), 100, 'stok tidak tersentuh update');
+});
+
+t('Produk nonaktif: tidak bisa dijual/dibeli, hilang dari daftar kasir, riwayat tetap benar walau diganti nama', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2)]]);
+    PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'paid', 'items' => [['product_id' => 2, 'qty' => 5, 'unit_cost' => 18500]]]);
+    ProductService::update($o, 2, ['name' => 'MCB 10A Merek Baru', 'code' => 'M1-BARU']);
+    ProductService::setActive($o, 2, false);
+    eq(Db::one('SELECT product_name n FROM sale_items WHERE sale_id = ?', [$s['id']])['n'], 'MCB 10A', 'riwayat jual: nama lama');
+    eq(Db::one('SELECT product_code n FROM sale_items WHERE sale_id = ?', [$s['id']])['n'], 'M1', 'riwayat jual: kode lama');
+    eq(Db::one('SELECT product_name n FROM purchase_items LIMIT 1')['n'], 'MCB 10A', 'riwayat beli: nama saat itu');
+    throws(DomainError::class, fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]), 'nonaktif');
+    throws(DomainError::class, fn() => PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'paid', 'items' => [['product_id' => 2, 'qty' => 1, 'unit_cost' => 1]]]), 'nonaktif');
+    eq(array_column(ProductService::list($c, [])['items'], 'id'), [1], 'kasir hanya melihat yang aktif');
+    eq(array_column(ProductService::list($o, ['active' => 'all'])['items'], 'id'), [1, 2], 'Pemilik melihat semua (nama urut)');
+    eq(array_column(ProductService::list($o, ['active' => '0'])['items'], 'id'), [2], 'filter nonaktif');
+    eq(count(audits('product_deactivate')), 1, 'penonaktifan tercatat');
+    // retur atas penjualan lama tetap bisa untuk produk nonaktif (stok kembali)
+    SaleService::returnItem($o, (int) $s['items'][0]['id'], 1);
+    eq(stock(2), 18 + 5 + 1 - 0, 'retur produk nonaktif berhasil');
+    ProductService::setActive($o, 2, true);
+    SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+    eq(count(audits('product_activate')), 1, 'aktif lagi tercatat');
+    eq(count_of('products'), 2, 'produk tidak pernah dihapus');
+});
+
+t('Satuan jual & konversi: jual per roll mengurangi stok satuan dasar; ubah konversi tidak mengubah stok/riwayat; satuan dasar terkunci bila ada riwayat', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    Db::run("INSERT INTO units (id, name) VALUES (1,'meter'), (2,'roll')");
+    Db::run('UPDATE products SET unit_id = 1 WHERE id = 1');
+    ProductService::update($o, 1, ['sell_units' => [['name' => 'roll', 'factor' => 100]]]);
+    $unitId = (int) ProductService::get($o, 1)['sell_units'][0]['id'];
+    $s = SaleService::checkout($o, ['method' => 'cash', 'received' => 2000000, 'items' => [['product_id' => 1, 'qty' => 1, 'unit_id' => $unitId]]]);
+    $it = $s['items'][0];
+    eq($it['qty'], '100.000', 'qty tersimpan dalam satuan dasar');
+    eq([$it['unit_name'], $it['sold_unit'], $it['sold_unit_qty']], ['meter', 'roll', '1.000'], 'snapshot satuan');
+    eq($it['unit_price'], 4500, 'tier harga memakai qty dasar (100 m >= 50)');
+    eq(stock(1), 0, 'stok berkurang 100 meter');
+    // ubah konversi: stok dan riwayat lama tak berubah
+    ProductService::update($o, 1, ['sell_units' => [['name' => 'roll', 'factor' => 90], ['name' => 'setengah roll', 'factor' => 45]]]);
+    eq(stock(1), 0, 'stok tetap');
+    $again = Db::one('SELECT qty, unit_name, sold_unit, sold_unit_qty, unit_price FROM sale_items WHERE id = ?', [$it['id']]);
+    eq([$again['qty'], $again['sold_unit'], $again['sold_unit_qty'], $again['unit_price']], ['100.000', 'roll', '1.000', 4500], 'riwayat lama utuh');
+    throws(DomainError::class, fn() => ProductService::update($o, 1, ['unit_id' => 2]), 'riwayat stok');
+    // produk tanpa riwayat boleh ganti satuan dasar
+    $n = newProduct($o, ['name' => 'Baru', 'unit_id' => 1]);
+    ProductService::update($o, (int) $n['id'], ['unit_id' => 2]);
+    eq(ProductService::get($o, (int) $n['id'])['unit'], 'roll', 'satuan dasar diganti');
+    // satuan jual salah
+    throws(DomainError::class, fn() => SaleService::checkout($o, ['method' => 'cash', 'received' => 99999, 'items' => [['product_id' => 2, 'qty' => 1, 'unit_id' => $unitId]]]), 'Satuan jual');
+    // produk bulat + konversi pecahan ditolak: dus isi 12; 0.5 dus = 6 (ok), 0.3 dus = 3.6 (tolak)
+    ProductService::update($o, 2, ['sell_units' => [['name' => 'dus', 'factor' => 12]]]);
+    $dus = (int) ProductService::get($o, 2)['sell_units'][0]['id'];
+    SaleService::checkout($o, ['method' => 'cash', 'received' => 999999, 'items' => [['product_id' => 2, 'qty' => '0.5', 'unit_id' => $dus]]]);
+    eq(stock(2), 14, '0.5 dus = 6 pcs');
+    throws(DomainError::class, fn() => SaleService::checkout($o, ['method' => 'cash', 'received' => 999999, 'items' => [['product_id' => 2, 'qty' => '0.3', 'unit_id' => $dus]]]), 'bulat');
+    eq(stock(2), 14, 'ditolak tanpa mengubah stok');
+});
+
+t('Daftar produk: paginasi, pencarian (kode/barcode/nama), filter, batas per halaman, memakai index', function () {
+    [$o, $c] = fixtures();
+    Db::run("INSERT INTO categories (id, name) VALUES (1,'Lampu')");
+    for ($i = 1; $i <= 120; $i++) {
+        ProductService::create($o, ['name' => sprintf('Lampu LED %03d', $i), 'code' => sprintf('LED-%03d', $i), 'price' => 10000 + $i, 'category_id' => 1, 'min_stock' => 5, 'stock' => $i % 7 === 0 ? 2 : 50, 'barcode' => $i === 77 ? '2000000000077' : null]);
+    }
+    $p = ProductService::list($c, ['q' => 'LED', 'per_page' => 50, 'page' => 3]);
+    eq([$p['total'], count($p['items']), $p['pages'], $p['page']], [120, 20, 3, 3], 'halaman 3 dari 120');
+    eq($p['items'][0]['name'], 'Lampu LED 101', 'urutan nama');
+    eq(count(ProductService::list($c, ['per_page' => 100000])['items']), 100, 'batas 100 per halaman');
+    eq(count(ProductService::list($c, ['page' => 999])['items']), 0, 'halaman di luar jangkauan kosong');
+    eq(ProductService::list($c, ['barcode' => '2000000000077'])['items'][0]['code'], 'LED-077', 'barcode persis');
+    eq(ProductService::list($c, ['q' => 'LED-05'])['total'], 10, 'awalan kode');
+    eq(ProductService::list($c, ['q' => 'led 119'])['total'], 1, 'nama tidak peka huruf besar');
+    eq(ProductService::list($c, ['q' => '%'])['total'], 0, 'karakter wildcard tidak dianggap pola');
+    eq(ProductService::list($o, ['low_stock' => 1, 'category_id' => 1])['total'], 17, 'stok menipis (kelipatan 7 s.d. 119)');
+    eq(isset($p['items'][0]['cost']), false, 'kasir tanpa HPP');
+    $plan = Db::all('EXPLAIN SELECT id FROM products WHERE barcode = ?', ['2000000000077'])[0];
+    eq($plan['key'], 'uq_products_barcode', 'barcode memakai index unik');
+    $plan = Db::all('EXPLAIN SELECT id FROM products WHERE code = ?', ['LED-001'])[0];
+    eq($plan['key'], 'uq_products_code', 'kode memakai index unik');
+});
+
 $failed = 0;
 foreach ($tests as $name => $fn) {
     try {

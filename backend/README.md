@@ -67,7 +67,7 @@ Akun dengan password sementara hanya bisa mengakses `auth/me` dan `auth/password
 | Endpoint | Hak akses |
 |---|---|
 | `POST auth/login` `{username,password}`, `POST auth/logout`, `GET auth/me`, `POST auth/password` `{current,new}`, `POST auth/pin` `{password,pin}` (Pemilik), `POST settings` (Pemilik), `POST sales/{id}/void` `{reason,owner_pin?}` | — / login |
-| `GET products`, `GET settings`, `GET shifts/active`, `GET sales/{id}` | login |
+| `GET products` (`q,barcode,category_id,low_stock,active,page,per_page`), `GET products/{id}`, `GET settings`, `GET shifts/active`, `GET sales/{id}` | login |
 | `POST shifts/open` `{opening_cash}`, `POST shifts/close` `{counted_cash}` | kasir, pemilik |
 | `POST sales` `{items:[{product_id,qty}], method, received, customer_id, discount_type, discount_value}` | kasir, pemilik (diskon: pemilik) |
 | `POST debts/customers/{id}/pay` `{amount,method}` | kasir, pemilik |
@@ -96,3 +96,7 @@ Kalau hosting punya cron, boleh menambah (cPanel > Cron Jobs, tiap jam):
 ```
 
 Hasilnya sama; aman dijalankan bersamaan dengan pembersihan otomatis.
+
+## Produk (Pemilik)
+
+`POST products` (buat), `POST products/{id}` (ubah sebagian; `tiers` dan `sell_units` bila dikirim MENGGANTI seluruh daftar), `POST products/{id}/active` `{active}`, `POST products/barcode` (EAN-13 internal berawalan 2). Produk tidak pernah dihapus. Satuan dasar terkunci setelah ada riwayat stok. Penjualan boleh memakai `unit_id` (satuan jual) per item; stok dan riwayat selalu dalam satuan dasar.

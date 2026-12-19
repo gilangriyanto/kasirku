@@ -73,8 +73,16 @@ try {
   Check 'ganti password dengan CSRF -> 200' ($r.Code -eq 200) "kode=$($r.Code) $($r.Text)"
   $r = Call GET '/products' $null $null $ow
   Check 'setelah ganti password: produk 200' ($r.Code -eq 200)
-  Check 'Pemilik melihat HPP (cost)' ($r.Json.data[0].cost -ne $null)
-
+  Check 'Pemilik melihat HPP (cost)' ($r.Json.data.items[0].cost -ne $null)
+  $r = Call POST '/products' @{ name = 'Kabel Uji'; price = 12000; cost = 8000; allow_decimal = $true; stock = '10.5'; tiers = @(@{ min_qty = 10; price = 11000 }); sell_units = @(@{ name = 'roll'; factor = 100 }) } $csrf $ow
+  Check 'Pemilik membuat produk -> 200' ($r.Code -eq 200 -and $r.Json.data.code -match '^P\d{6}$' -and $r.Json.data.sell_units[0].name -eq 'roll') $r.Text
+  $prodId = $r.Json.data.id
+  $r = Call POST '/products' @{ name = 'Kabel Uji'; price = 0 } $csrf $ow
+  Check 'harga 0 -> 422' ($r.Code -eq 422)
+  $r = Call POST '/products/barcode' @{} $csrf $ow
+  Check 'pembuat barcode EAN-13 -> 200' ($r.Code -eq 200 -and $r.Json.data.barcode -match '^2\d{12}$')
+  $r = Call POST "/products/$prodId/active" @{ active = $false } $csrf $ow
+  Check 'nonaktifkan produk -> 200, tidak dihapus' ($r.Code -eq 200 -and $r.Json.data.active -eq $false)
   "== Transaksi lewat HTTP"
   $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 1 }) } $csrf $ow
   Check 'jual tanpa shift -> 422 minta buka shift' ($r.Code -eq 422 -and $r.Json.error -match 'shift')
@@ -111,7 +119,11 @@ try {
   Check 'login kasir -> 200' ($r.Code -eq 200)
   $kc = $r.Json.data.user.csrf
   $r = Call GET '/products' $null $null $ks
-  Check 'kasir tidak melihat HPP' ($r.Code -eq 200 -and $null -eq $r.Json.data[0].cost)
+  Check 'kasir tidak melihat HPP' ($r.Code -eq 200 -and $null -eq $r.Json.data.items[0].cost -and $r.Json.data.total -ge 1)
+  $r = Call POST '/products' @{ name = 'X'; price = 1000 } $kc $ks
+  Check 'kasir membuat produk -> 403' ($r.Code -eq 403)
+  $r = Call GET '/products?q=MCB&per_page=5' $null $null $ks
+  Check 'pencarian + paginasi lewat query string' ($r.Code -eq 200 -and $r.Json.data.per_page -eq 5 -and $r.Json.data.items[0].code -eq 'M1')
   $r = Call POST '/purchases' @{ supplier_id = 1; status = 'paid'; items = @(@{ product_id = 1; qty = 1; unit_cost = 1 }) } $kc $ks
   Check 'kasir membuat pembelian -> 403' ($r.Code -eq 403)
   $r = Call POST '/stock/adjust' @{ product_id = 1; qty = 5; reason = 'x' } $kc $ks

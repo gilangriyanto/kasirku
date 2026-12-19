@@ -67,18 +67,21 @@ CREATE TABLE login_attempts (
 CREATE TABLE categories (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(80) NOT NULL,
+  active TINYINT(1) NOT NULL DEFAULT 1,
   UNIQUE KEY uq_categories_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE units (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(50) NOT NULL,
+  active TINYINT(1) NOT NULL DEFAULT 1,
   UNIQUE KEY uq_units_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE products (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   code VARCHAR(64) NOT NULL,
+  barcode VARCHAR(32) NULL,
   name VARCHAR(150) NOT NULL,
   category_id BIGINT UNSIGNED NULL,
   unit_id BIGINT UNSIGNED NULL,
@@ -91,10 +94,24 @@ CREATE TABLE products (
   created_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   UNIQUE KEY uq_products_code (code),
+  UNIQUE KEY uq_products_barcode (barcode),
   KEY ix_products_name (name),
+  KEY ix_products_active_name (active, name),
+  KEY ix_products_category (category_id),
   CONSTRAINT ck_products_stock CHECK (stock >= 0),
   CONSTRAINT fk_products_category FOREIGN KEY (category_id) REFERENCES categories (id) ON DELETE SET NULL,
   CONSTRAINT fk_products_unit FOREIGN KEY (unit_id) REFERENCES units (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Satuan jual (roll, dus, ...) dengan faktor konversi ke satuan dasar produk: 1 roll = 100 meter -> factor 100.
+-- Stok dan riwayat selalu dalam satuan dasar; faktor hanya dipakai saat memasukkan jumlah.
+CREATE TABLE product_units (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  product_id BIGINT UNSIGNED NOT NULL,
+  name VARCHAR(50) NOT NULL,
+  factor DECIMAL(12,3) NOT NULL,
+  UNIQUE KEY uq_product_units (product_id, name),
+  CONSTRAINT fk_product_units_product FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Harga bertingkat: harga dipakai otomatis bila qty >= min_qty (menggantikan "grosir" manual).
@@ -112,9 +129,11 @@ CREATE TABLE customers (
   name VARCHAR(120) NOT NULL,
   phone VARCHAR(30) NOT NULL DEFAULT '',
   address VARCHAR(255) NOT NULL DEFAULT '',
+  price_group ENUM('umum','teknisi','kontraktor') NOT NULL DEFAULT 'umum',
   active TINYINT(1) NOT NULL DEFAULT 1,
   created_at DATETIME NOT NULL,
-  updated_at DATETIME NOT NULL
+  updated_at DATETIME NOT NULL,
+  KEY ix_customers_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE suppliers (
@@ -124,7 +143,8 @@ CREATE TABLE suppliers (
   address VARCHAR(255) NOT NULL DEFAULT '',
   active TINYINT(1) NOT NULL DEFAULT 1,
   created_at DATETIME NOT NULL,
-  updated_at DATETIME NOT NULL
+  updated_at DATETIME NOT NULL,
+  KEY ix_suppliers_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- active_user_id berisi user_id selama shift aktif, NULL saat ditutup:
@@ -195,6 +215,9 @@ CREATE TABLE sale_items (
   unit_cost DECIMAL(14,2) NOT NULL,
   discount BIGINT NOT NULL DEFAULT 0,
   line_total BIGINT NOT NULL,
+  unit_name VARCHAR(50) NULL,
+  sold_unit VARCHAR(50) NULL,
+  sold_unit_qty DECIMAL(12,3) NULL,
   paid_line BIGINT NOT NULL,
   returned_qty DECIMAL(12,3) NOT NULL DEFAULT 0,
   refunded_amount BIGINT NOT NULL DEFAULT 0,
@@ -253,6 +276,8 @@ CREATE TABLE purchase_items (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   purchase_id BIGINT UNSIGNED NOT NULL,
   product_id BIGINT UNSIGNED NOT NULL,
+  product_code VARCHAR(64) NULL,
+  product_name VARCHAR(150) NULL,
   qty DECIMAL(12,3) NOT NULL,
   unit_cost DECIMAL(14,2) NOT NULL,
   line_total BIGINT NOT NULL,

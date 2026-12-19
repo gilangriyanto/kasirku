@@ -84,8 +84,8 @@ final class PurchaseService
             );
             foreach ($rows as $r) {
                 Db::insert(
-                    'INSERT INTO purchase_items (purchase_id, product_id, qty, unit_cost, line_total) VALUES (?,?,?,?,?)',
-                    [$purchaseId, $r['pid'], Num::str($r['q']), Num::dec2($r['cost']), $r['line']]
+                    'INSERT INTO purchase_items (purchase_id, product_id, product_code, product_name, qty, unit_cost, line_total) VALUES (?,?,?,?,?,?,?)',
+                    [$purchaseId, $r['pid'], $products[$r['pid']]['code'], $products[$r['pid']]['name'], Num::str($r['q']), Num::dec2($r['cost']), $r['line']]
                 );
                 Db::run(
                     "INSERT INTO stock_movements (product_id, qty, type, ref_type, ref_id, note, user_id, created_at) VALUES (?,?, 'purchase', 'purchase', ?, ?, ?, ?)",
