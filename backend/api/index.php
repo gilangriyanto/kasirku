@@ -17,6 +17,10 @@ use Kasirku\ShiftService;
 use Kasirku\StockService;
 use Kasirku\TooManyAttempts;
 
+// Error PHP hanya ke log server, tidak pernah ke pengunjung.
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+
 require __DIR__ . '/bootstrap.php';
 
 function respond(int $status, array $data): void

@@ -1,0 +1,123 @@
+# Smoke test lapisan HTTP (router, cookie, CSRF, hak akses). MENGHAPUS & MEMBUAT ULANG database kasirku_test.
+# Pakai:  powershell -File backend\tests\smoke-http.ps1 -Repo <folder repo>
+# Tanpa -Base: memakai server bawaan PHP. Dengan -Base /api -Port 8098: memakai server web yang sudah berjalan.
+param([string]$Repo, [int]$Port = 8099, [string]$Base = "")
+$ErrorActionPreference = 'Stop'
+$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+$scratch = Join-Path $env:TEMP 'kasirku-smoke'; New-Item -ItemType Directory -Force $scratch | Out-Null
+$pass = 0; $fail = 0
+function Check($name, $cond, $detail = '') {
+  if ($cond) { $script:pass++; "  OK    $name" } else { $script:fail++; "  GAGAL $name  $detail" }
+}
+function Call($method, $path, $body = $null, $csrf = $null, $session = $null) {
+  $h = @{}; if ($csrf) { $h['X-CSRF-Token'] = $csrf }
+  $args = @{ Uri = "http://127.0.0.1:$Port$Base$path"; Method = $method; UseBasicParsing = $true; Headers = $h }
+  if ($null -ne $body) { $args.Body = ($body | ConvertTo-Json -Depth 8 -Compress); $args.ContentType = 'application/json' }
+  if ($session) { if (-not $csrf) { $session.Headers.Remove('X-CSRF-Token') | Out-Null }; $args.WebSession = $session }
+  try { $r = Invoke-WebRequest @args; $code = [int]$r.StatusCode; $text = $r.Content; $hdr = $r.Headers }
+  catch {
+    $resp = $_.Exception.Response
+    if (-not $resp) { throw }
+    $code = [int]$resp.StatusCode; $text = (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd(); if (-not $text -and $_.ErrorDetails) { $text = $_.ErrorDetails.Message }; $hdr = $resp.Headers
+  }
+  $json = $null; try { $json = $text | ConvertFrom-Json } catch {}
+  [pscustomobject]@{ Code = $code; Json = $json; Text = $text; Headers = $hdr }
+}
+
+# --- siapkan database tes
+mysql -u root -e "DROP DATABASE IF EXISTS kasirku_test; CREATE DATABASE kasirku_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+Get-Content "$Repo\backend\database\schema.sql" -Raw -Encoding utf8 | mysql -u root kasirku_test
+php "$Repo\backend\tools\make-owner.php" "Pemilik Uji" owner "Sandi-Awal-1" | mysql -u root kasirku_test
+php "$Repo\backend\tools\make-owner.php" "Kasir Uji" kasir "Sandi-Kasir-1" | mysql -u root kasirku_test
+mysql -u root kasirku_test -e "UPDATE users SET role='cashier', must_change_password=0 WHERE username='kasir'; INSERT INTO products (code,name,cost,price,stock,created_at,updated_at) VALUES ('M1','MCB 10A',18000,25000,20,NOW(),NOW()); INSERT INTO suppliers (name,created_at,updated_at) VALUES ('CV Uji',NOW(),NOW());"
+
+$cfg = "$scratch\smoke-config.php"
+"<?php return ['db'=>['host'=>'127.0.0.1','port'=>3306,'name'=>'kasirku_test','user'=>'root','pass'=>''],'debug'=>false];" | Set-Content $cfg -Encoding ascii
+$env:KASIRKU_CONFIG = $cfg
+
+$srv = $null
+if ($Base -eq '') {
+  $srv = Start-Process php -ArgumentList @('-S', "127.0.0.1:$Port", '-t', "$Repo\backend") -PassThru -WindowStyle Hidden -RedirectStandardError "$scratch\php-server.log"
+  Start-Sleep -Seconds 2
+  $Base = '/api'
+}
+try {
+  "== Tanpa sesi"
+  $r = Call GET '/auth/me';              Check 'GET auth/me tanpa login -> 401' ($r.Code -eq 401) "kode=$($r.Code) $($r.Text)"
+  $r = Call GET '/tidak-ada';            Check 'endpoint tak dikenal -> 404' ($r.Code -eq 404)
+  $r = Call GET '/auth/login';           Check 'GET ke endpoint login -> 405' ($r.Code -eq 405)
+  $r = Call POST '/auth/login' @{ username = 'owner'; password = 'salah' }
+  Check 'login salah -> 401' ($r.Code -eq 401)
+  Check 'pesan error bahasa Indonesia' ($r.Json.error -match 'salah')
+
+  "== Pemilik: login & password sementara"
+  $ow = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+  $r = Call POST '/auth/login' @{ username = 'owner'; password = 'Sandi-Awal-1' } $null $ow
+  Check 'login benar -> 200' ($r.Code -eq 200) "kode=$($r.Code) $($r.Text)"
+  $csrf = $r.Json.data.user.csrf
+  Check 'respons login memuat token CSRF' ($csrf -match '^[a-f0-9]{32}$')
+  Check 'wajib ganti password' ($r.Json.data.user.must_change_password -eq $true)
+  $setCookie = [string]$r.Headers['Set-Cookie']
+  Check 'cookie sesi HttpOnly' ($setCookie -match 'HttpOnly') $setCookie
+  Check 'cookie sesi SameSite=Lax' ($setCookie -match 'SameSite=Lax') $setCookie
+  Check 'password tidak bocor di respons' ($r.Text -notmatch 'password_hash|Sandi-Awal')
+  $r = Call GET '/products' $null $null $ow
+  Check 'sebelum ganti password: produk diblokir 403 + kode' ($r.Code -eq 403 -and $r.Json.code -eq 'must_change_password')
+  $r = Call POST '/auth/password' @{ current = 'Sandi-Awal-1'; new = 'Sandi-Baru-99' } $null $ow
+  Check 'ganti password tanpa CSRF -> 403' ($r.Code -eq 403)
+  $r = Call POST '/auth/password' @{ current = 'Sandi-Awal-1'; new = '12345678' } $csrf $ow
+  Check 'password lemah -> 422' ($r.Code -eq 422)
+  $r = Call POST '/auth/password' @{ current = 'Sandi-Awal-1'; new = 'Sandi-Baru-99' } $csrf $ow
+  Check 'ganti password dengan CSRF -> 200' ($r.Code -eq 200) "kode=$($r.Code) $($r.Text)"
+  $r = Call GET '/products' $null $null $ow
+  Check 'setelah ganti password: produk 200' ($r.Code -eq 200)
+  Check 'Pemilik melihat HPP (cost)' ($r.Json.data[0].cost -ne $null)
+
+  "== Transaksi lewat HTTP"
+  $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 1 }) } $csrf $ow
+  Check 'jual tanpa shift -> 422 minta buka shift' ($r.Code -eq 422 -and $r.Json.error -match 'shift')
+  $r = Call POST '/shifts/open' @{ opening_cash = 100000 } $csrf $ow
+  Check 'buka shift -> 200' ($r.Code -eq 200) $r.Text
+  $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 2 }) } $csrf $ow
+  Check 'jual tunai -> 200' ($r.Code -eq 200) $r.Text
+  Check 'nomor faktur berformat' ($r.Json.data.invoice_no -match '^INV-\d{8}-0001$')
+  Check 'total 50000, kembali 50000' ($r.Json.data.total -eq 50000 -and $r.Json.data.change_amount -eq 50000)
+  $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 1 }) } $null $ow
+  Check 'POST tanpa CSRF -> 403' ($r.Code -eq 403)
+  $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 999 }) } $csrf $ow
+  Check 'stok kurang -> 422 + pesan jelas' ($r.Code -eq 422 -and $r.Json.error -match 'Stok')
+  $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 'abc' }) } $csrf $ow
+  Check 'qty bukan angka -> 422 (bukan 500)' ($r.Code -eq 422)
+  $r = $null; try { Invoke-WebRequest -Uri "http://127.0.0.1:$Port$Base/sales" -Method POST -Body '{rusak' -ContentType 'application/json' -Headers @{ 'X-CSRF-Token' = $csrf } -WebSession $ow -UseBasicParsing | Out-Null } catch { $r = [int]$_.Exception.Response.StatusCode }
+  Check 'JSON rusak -> 400' ($r -eq 400) "kode=$r"
+
+  "== Kasir: hak akses di server"
+  $ks = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+  $r = Call POST '/auth/login' @{ username = 'kasir'; password = 'Sandi-Kasir-1' } $null $ks
+  Check 'login kasir -> 200' ($r.Code -eq 200)
+  $kc = $r.Json.data.user.csrf
+  $r = Call GET '/products' $null $null $ks
+  Check 'kasir tidak melihat HPP' ($r.Code -eq 200 -and $null -eq $r.Json.data[0].cost)
+  $r = Call POST '/purchases' @{ supplier_id = 1; status = 'paid'; items = @(@{ product_id = 1; qty = 1; unit_cost = 1 }) } $kc $ks
+  Check 'kasir membuat pembelian -> 403' ($r.Code -eq 403)
+  $r = Call POST '/stock/adjust' @{ product_id = 1; qty = 5; reason = 'x' } $kc $ks
+  Check 'kasir menyesuaikan stok -> 403' ($r.Code -eq 403)
+  $r = Call POST '/cash' @{ direction = 'in'; category = 'Modal'; note = 'x'; amount = 1000 } $kc $ks
+  Check 'kasir mencatat kas manual -> 403' ($r.Code -eq 403)
+  $r = Call POST '/shifts/open' @{ opening_cash = 50000 } $kc $ks
+  $r = Call POST '/sales' @{ method = 'cash'; received = 100000; discount_type = 'percent'; discount_value = 10; items = @(@{ product_id = 1; qty = 1 }) } $kc $ks
+  Check 'kasir memberi diskon langsung ke API -> 403' ($r.Code -eq 403)
+  $r = Call POST '/sales/items/1/return' @{ qty = 1 } $kc $ks
+  Check 'kasir retur langsung ke API -> 403' ($r.Code -eq 403)
+
+  "== Logout"
+  $r = Call POST '/auth/logout' $null $csrf $ow
+  Check 'logout -> 200' ($r.Code -eq 200)
+  $r = Call GET '/auth/me' $null $null $ow
+  Check 'setelah logout sesi tidak berlaku -> 401' ($r.Code -eq 401)
+}
+finally {
+  if ($srv) { Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue }
+}
+"`nHasil smoke test HTTP: $pass lulus, $fail gagal"
+if ($fail -gt 0) { exit 1 }

@@ -33,5 +33,5 @@ function kasirku_load_config(): array
             }
         }
     }
-    throw new RuntimeException('config.php tidak ditemukan. Salin config.sample.php menjadi config.php lalu isi.');
+    throw new RuntimeException('config.php tidak ditemukan. Salin config.example.php menjadi config.php lalu isi.');
 }

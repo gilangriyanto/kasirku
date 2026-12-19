@@ -1,13 +1,28 @@
 Options -Indexes
 
+# Membuka kembali folder api/ (folder induk backend/ memblokir semuanya)
+<IfModule mod_authz_core.c>
+  Require all granted
+</IfModule>
+<IfModule !mod_authz_core.c>
+  Order allow,deny
+  Allow from all
+</IfModule>
+
+# Paksa HTTPS (kecuali saat pengembangan di localhost; mengenali proxy lewat X-Forwarded-Proto)
 <IfModule mod_rewrite.c>
   RewriteEngine On
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteRule ^ index.php [QSA,L]
 </IfModule>
 
 # Jangan pernah layani berkas konfigurasi / SQL / skrip pembantu
-<FilesMatch "^(config\.php|config\.sample\.php|bootstrap\.php|.*\.sql)$">
+<FilesMatch "^(config\.php|config\.example\.php|bootstrap\.php|.*\.sql)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
@@ -20,4 +35,10 @@ Options -Indexes
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"
   Header always set Cache-Control "no-store"
+</IfModule>
+
+# Error PHP hanya ke log, tidak pernah tampil ke pengunjung
+<IfModule mod_php.c>
+  php_flag display_errors off
+  php_flag log_errors on
 </IfModule>

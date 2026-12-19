@@ -12,7 +12,7 @@ backend/
   api/                    -> diunggah ke public_html/api
     index.php             router + endpoint
     bootstrap.php         autoload + pencarian config
-    config.sample.php     contoh konfigurasi
+    config.example.php    contoh konfigurasi (tanpa rahasia)
     src/                  logika bisnis (dilindungi .htaccess)
   tools/make-owner.php    membuat SQL akun Pemilik pertama (dijalankan di komputer sendiri)
   tests/run.php           tes aturan bisnis (butuh MySQL khusus tes)
@@ -29,7 +29,7 @@ backend/
    Jalankan SQL yang tercetak di tab *SQL* phpMyAdmin. Password itu hanya sementara — sistem memaksa menggantinya saat login pertama.
 4. **Pilih versi PHP**: cPanel → *Select PHP Version* → 8.1 atau lebih baru, pastikan `pdo_mysql` dan `mbstring` tercentang.
 5. **Upload** isi `backend/api/` ke `public_html/api/` (termasuk `.htaccess` dan `src/.htaccess`; aktifkan *Show Hidden Files*).
-6. **Konfigurasi**: salin `config.sample.php` menjadi `config.php`, isi data database. Lebih aman: taruh sebagai `kasirku-config.php` **satu folder di atas `public_html`** (otomatis terbaca).
+6. **Konfigurasi**: salin `config.example.php` menjadi `config.php`, isi data database. Lebih aman: taruh sebagai `kasirku-config.php` **satu folder di atas `public_html`** (otomatis terbaca).
 7. **Uji**: buka `https://domain-anda/api/auth/me` → harus muncul JSON `{"error":"Silakan login terlebih dahulu."}` (status 401). Jika muncul error 500, set `'debug' => true` sementara di config untuk melihat penyebabnya, lalu kembalikan ke `false`.
    Jika `/api/auth/me` 404 padahal `index.php` ada (hosting tanpa mod_rewrite), pakai bentuk `https://domain-anda/api/index.php?r=auth/me`.
 
@@ -43,15 +43,18 @@ Atur cron di cPanel (*Cron Jobs*), contoh harian jam 23.30:
 
 Unduh/salin folder `backup` ke tempat lain secara berkala. Aktifkan juga backup otomatis dari penyedia hosting.
 
-## Menjalankan tes
+## Menjalankan tes (Windows + XAMPP)
 
-Buat database kosong khusus tes (namanya **harus berakhiran `_test`**; tes menghapus semua tabel di dalamnya):
+Buat database kosong khusus tes (namanya **harus berakhiran `_test`**; tes menghapus semua tabel di dalamnya), mis. `mysql -u root -e "CREATE DATABASE kasirku_test CHARACTER SET utf8mb4"`:
 
 ```
-set KASIRKU_TEST_DB_NAME=kasirku_test
-set KASIRKU_TEST_DB_USER=root
-php backend/tests/run.php
+$env:KASIRKU_TEST_DB_NAME='kasirku_test'; $env:KASIRKU_TEST_DB_USER='root'; $env:KASIRKU_TEST_DB_PASS=''
+php backend/tests/run.php                                                    # tes aturan bisnis (21 tes)
+powershell -File backend/tests/smoke-http.ps1 -Repo (Get-Location).Path      # lapisan HTTP (router, cookie, CSRF, hak akses)
+powershell -File backend/tests/smoke-apache.ps1 -Repo (Get-Location).Path    # aturan .htaccess di Apache XAMPP
 ```
+
+Skrip smoke membuat ulang database `kasirku_test` dari awal. Skrip Apache hanya menghentikan proses Apache yang ia mulai sendiri.
 
 ## API (ringkas)
 

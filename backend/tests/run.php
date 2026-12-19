@@ -166,7 +166,7 @@ t('uang kurang ditolak; bon wajib pelanggan; bon tidak masuk kas', function () {
     throws(DomainError::class, fn() => SaleService::checkout($c, ['method' => 'bon', 'items' => [item(2, 1)]]), 'pelanggan');
     $s = SaleService::checkout($c, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 1)]]);
     eq($s['received'], 0, 'diterima');
-    eq($s['due_date'] !== null, true, 'jatuh tempo terisi');
+    eq($s['due_date'], date('Y-m-d', strtotime('+30 days')), 'jatuh tempo otomatis 30 hari (keputusan DECISIONS.md)');
     eq(DebtService::customerBalance(1), 25000, 'saldo bon');
     eq(count_of('cash_entries'), 0, 'tanpa kas');
 });
@@ -330,6 +330,25 @@ t('kas: koreksi lewat entri pembalik, otomatis tidak bisa dikoreksi, kasir dilar
     $sys = (int) Db::one('SELECT id FROM cash_entries WHERE is_system = 1 LIMIT 1')['id'];
     throws(DomainError::class, fn() => CashService::reverse($o, $sys, 'x'), 'otomatis');
     throws(ForbiddenError::class, fn() => CashService::manual($c, 'in', 'Modal', 'x', 1000));
+});
+
+t('produk nonaktif tidak bisa dijual (pengganti hapus produk)', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    Db::run('UPDATE products SET active = 0 WHERE id = 2');
+    throws(DomainError::class, fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 99999, 'items' => [item(2, 1)]]), 'nonaktif');
+    eq(stock(2), '20.000', 'stok tetap');
+    eq(count_of('sales'), 0, 'tidak ada penjualan');
+});
+
+t('pembayaran hutang supplier: saldo turun, kas keluar, tidak boleh melebihi saldo', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'tempo', 'due_date' => '2027-01-10', 'items' => [['product_id' => 1, 'qty' => 100, 'unit_cost' => 4000]]]);
+    $r = DebtService::paySupplier($o, 1, 150000);
+    eq($r['balance'], 250000, 'sisa hutang');
+    eq((int) Db::one("SELECT amount a FROM cash_entries WHERE source_type = 'supplier_payment'")['a'], 150000, 'kas keluar');
+    throws(DomainError::class, fn() => DebtService::paySupplier($o, 1, 300000), 'melebihi');
 });
 
 t('auth: login, sesi, batas percobaan, ganti password', function () {

@@ -21,7 +21,7 @@ INSERT INTO settings (k, v) VALUES
   ('tax_rate', '11'),
   ('rounding', '0'),
   ('require_shift', '1'),
-  ('bon_due_days', '14');
+  ('bon_due_days', '30');
 
 CREATE TABLE users (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

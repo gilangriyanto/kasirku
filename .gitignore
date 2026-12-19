@@ -34,3 +34,13 @@ dist-ssr
 # Backend: konfigurasi rahasia
 backend/api/config.php
 kasirku-config.php
+
+# Rahasia & data (jangan pernah di-commit)
+.env
+.env.*
+!.env.example
+*.sql.gz
+*.dump
+*.bak
+backups/
+backend/api/config.local.php

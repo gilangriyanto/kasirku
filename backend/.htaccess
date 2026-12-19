@@ -1,0 +1,10 @@
+# Pelindung berlapis: jika seluruh folder backend terlanjur diunggah ke folder web,
+# skema database, tes, dan skrip pembantu tetap tidak bisa dibuka dari browser.
+# Hanya subfolder api/ yang dibuka kembali lewat api/.htaccess.
+<IfModule mod_authz_core.c>
+  Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+  Order allow,deny
+  Deny from all
+</IfModule>
