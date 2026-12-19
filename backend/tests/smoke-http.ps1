@@ -9,11 +9,13 @@ $pass = 0; $fail = 0
 function Check($name, $cond, $detail = '') {
   if ($cond) { $script:pass++; "  OK    $name" } else { $script:fail++; "  GAGAL $name  $detail" }
 }
-function Call($method, $path, $body = $null, $csrf = $null, $session = $null) {
+function Call($method, $path, $body = $null, $csrf = $null, $session = $null, $idem = $null) {
   $h = @{}; if ($csrf) { $h['X-CSRF-Token'] = $csrf }
+  # Semua POST non-auth wajib Idempotency-Key: dibuat otomatis, kecuali -idem 'none' (tes sengaja tanpa kunci) atau diberi nilai sendiri.
+  if ($method -eq 'POST' -and $path -notlike '/auth/*' -and $idem -ne 'none') { $h['Idempotency-Key'] = $(if ($idem) { $idem } else { 'smk-' + [guid]::NewGuid().ToString('N') }) }
   $args = @{ Uri = "http://127.0.0.1:$Port$Base$path"; Method = $method; UseBasicParsing = $true; Headers = $h }
   if ($null -ne $body) { $args.Body = ($body | ConvertTo-Json -Depth 8 -Compress); $args.ContentType = 'application/json' }
-  if ($session) { if (-not $csrf) { $session.Headers.Remove('X-CSRF-Token') | Out-Null }; $args.WebSession = $session }
+  if ($session) { if (-not $csrf) { $session.Headers.Remove('X-CSRF-Token') | Out-Null }; if (-not $h.ContainsKey('Idempotency-Key')) { $session.Headers.Remove('Idempotency-Key') | Out-Null }; $args.WebSession = $session }
   try { $r = Invoke-WebRequest @args; $code = [int]$r.StatusCode; $text = $r.Content; $hdr = $r.Headers }
   catch {
     $resp = $_.Exception.Response
@@ -82,6 +84,18 @@ try {
   Check 'jual tunai -> 200' ($r.Code -eq 200) $r.Text
   Check 'nomor faktur berformat' ($r.Json.data.invoice_no -match '^INV-\d{8}-0001$')
   Check 'total 50000, kembali 50000' ($r.Json.data.total -eq 50000 -and $r.Json.data.change_amount -eq 50000)
+  $sale2 = @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 1 }) }
+  $r1 = Call POST '/sales' $sale2 $csrf $ow 'idem-smoke-ulang-1'
+  $r2 = Call POST '/sales' $sale2 $csrf $ow 'idem-smoke-ulang-1'
+  Check 'kirim ulang dengan Idempotency-Key sama -> respons sama, header replay' ($r1.Code -eq 200 -and $r2.Code -eq 200 -and $r1.Json.data.invoice_no -eq $r2.Json.data.invoice_no -and [string]$r2.Headers['Idempotent-Replay'] -eq 'true') "$($r1.Text) // $($r2.Text)"
+  $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 2 }) } $csrf $ow 'idem-smoke-ulang-1'
+  Check 'kunci sama, isi beda -> 422' ($r.Code -eq 422 -and $r.Json.error -match 'sudah dipakai')
+  $r = Call POST '/sales' $sale2 $csrf $ow 'none'
+  Check 'POST tanpa Idempotency-Key -> 400 + kode' ($r.Code -eq 400 -and $r.Json.code -eq 'idempotency_key_required')
+  $r = Call POST '/cash' @{ direction = 'in'; category = 'Lain'; amount = 1000; note = 'x' } $csrf $ow 'none'
+  Check 'kas tanpa Idempotency-Key -> 400' ($r.Code -eq 400)
+  $r = Call POST '/sales' $sale2 $csrf $ow 'pendek'
+  Check 'Idempotency-Key tidak valid -> 422' ($r.Code -eq 422)
   $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 1 }) } $null $ow
   Check 'POST tanpa CSRF -> 403' ($r.Code -eq 403)
   $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 999 }) } $csrf $ow

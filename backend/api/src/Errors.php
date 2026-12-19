@@ -14,3 +14,9 @@ class AuthError extends \RuntimeException {}
 
 /** Terlalu banyak percobaan login (HTTP 429). */
 class TooManyAttempts extends \RuntimeException {}
+
+/** Permintaan bentrok / masih diproses (HTTP 409). */
+class ConflictError extends \RuntimeException {}
+
+/** Internal: kunci idempotensi sudah ada. Tidak pernah sampai ke pengguna. */
+final class IdempotencyDuplicate extends \RuntimeException {}

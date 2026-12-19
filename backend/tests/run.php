@@ -372,6 +372,168 @@ t('auth: login, sesi, batas percobaan, ganti password', function () {
     throws(TooManyAttempts::class, fn() => Auth::login('owner', 'PasswordBaru99'), 'Terlalu banyak');
 });
 
+// ---------- Idempotency & konkurensi (Langkah 2A) ----------
+
+/** Jalankan beberapa pekerja PHP paralel; tiap pekerja = satu proses terpisah dengan koneksi DB sendiri. */
+function spawnWorkers(array $jobs, float $delay = 1.5): array
+{
+    $ini = php_ini_loaded_file();
+    $startAt = microtime(true) + $delay;
+    $procs = [];
+    foreach ($jobs as $i => $job) {
+        $job['start_at'] = $startAt + ($job['offset'] ?? 0);
+        $cmd = [PHP_BINARY];
+        if ($ini) {
+            array_push($cmd, '-c', $ini);
+        }
+        array_push($cmd, __DIR__ . '/worker.php', json_encode($job));
+        $p = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($p)) {
+            throw new Exception('Gagal menjalankan proses pekerja.');
+        }
+        $procs[$i] = [$p, $pipes];
+    }
+    $out = [];
+    foreach ($procs as $i => [$p, $pipes]) {
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($p);
+        $r = json_decode((string) $stdout, true);
+        if (!is_array($r)) {
+            throw new Exception("Pekerja $i tidak mengembalikan JSON. stdout=[$stdout] stderr=[$stderr]");
+        }
+        $out[$i] = $r;
+    }
+    return $out;
+}
+
+function idem(array $actor, string $key, array $payload, callable $fn): array
+{
+    return \Kasirku\Idempotency::execute($actor, $key, \Kasirku\Idempotency::fingerprint('POST', 'sales', json_encode($payload)), $fn);
+}
+
+t('Idempotency: permintaan sama dua kali = satu penjualan, respons sama', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $p = ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2)]];
+    $fn = fn() => SaleService::checkout($c, $p);
+    [$code1, $body1, $re1] = idem($c, 'kunci-tes-0001', $p, $fn);
+    [$code2, $body2, $re2] = idem($c, 'kunci-tes-0001', $p, $fn);
+    eq($re1, false, 'pertama bukan replay');
+    eq($re2, true, 'kedua replay');
+    eq($body2, $body1, 'isi respons identik');
+    eq(count_of('sales'), 1, 'hanya satu penjualan');
+    eq(stock(2), 18, 'stok berkurang sekali');
+    eq(count_of('cash_entries'), 1, 'kas: hanya satu entri penjualan');
+});
+
+t('Idempotency: kunci sama, isi beda ditolak; kunci berbeda = transaksi baru', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $p1 = ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]];
+    $p2 = ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 3)]];
+    idem($c, 'kunci-tes-0002', $p1, fn() => SaleService::checkout($c, $p1));
+    throws(DomainError::class, fn() => idem($c, 'kunci-tes-0002', $p2, fn() => SaleService::checkout($c, $p2)), 'sudah dipakai');
+    eq(stock(2), 19, 'permintaan beda tidak dijalankan');
+    idem($c, 'kunci-tes-0003', $p1, fn() => SaleService::checkout($c, $p1));
+    eq(count_of('sales'), 2, 'kunci baru = penjualan baru');
+});
+
+t('Idempotency: gagal lalu coba lagi dengan kunci sama tetap berjalan (tidak ada kunci nyangkut)', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $p = ['method' => 'cash', 'received' => 1, 'items' => [item(2, 1)]]; // uang kurang
+    throws(DomainError::class, fn() => idem($c, 'kunci-tes-0004', $p, fn() => SaleService::checkout($c, $p)));
+    eq(count_of('idempotency_keys'), 0, 'kunci dilepas saat gagal');
+    eq(stock(2), 20, 'stok utuh');
+    $p['received'] = 25000;
+    // payload beda → fingerprint beda, tapi kunci sudah bebas sehingga boleh dipakai ulang
+    idem($c, 'kunci-tes-0004', $p, fn() => SaleService::checkout($c, $p));
+    eq(count_of('sales'), 1, 'penjualan tercatat');
+});
+
+t('Idempotency: kunci dipisah per pengguna; format kunci divalidasi', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $p = ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]];
+    idem($c, 'kunci-sama-001', $p, fn() => SaleService::checkout($c, $p));
+    [, , $replay] = idem($o, 'kunci-sama-001', $p, fn() => SaleService::checkout($o, $p));
+    eq($replay, false, 'pengguna lain tidak ikut replay');
+    eq(count_of('sales'), 2, 'dua penjualan');
+    throws(DomainError::class, fn() => idem($c, 'pendek', $p, fn() => 1), 'tidak valid');
+    throws(DomainError::class, fn() => idem($c, 'ada spasi dan simbol!!', $p, fn() => 1), 'tidak valid');
+});
+
+t('Idempotency: request kedua datang saat yang pertama masih diproses -> satu penjualan, respons sama', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $sale = ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2)]];
+    $jobs = [
+        ['user_id' => 2, 'key' => 'kunci-konkuren-1', 'sale' => $sale, 'sleep' => 2.0],               // yang pertama: menahan transaksi 2 detik
+        ['user_id' => 2, 'key' => 'kunci-konkuren-1', 'sale' => $sale, 'offset' => 0.5],             // datang saat yang pertama masih jalan
+        ['user_id' => 2, 'key' => 'kunci-konkuren-1', 'sale' => $sale, 'offset' => 0.8],
+    ];
+    $r = spawnWorkers($jobs);
+    foreach ($r as $i => $x) {
+        if (!$x['ok']) {
+            throw new Exception("Pekerja $i gagal: " . $x['class'] . ' ' . $x['error']);
+        }
+    }
+    eq(count_of('sales'), 1, 'hanya satu penjualan');
+    eq(stock(2), 18, 'stok berkurang sekali');
+    eq(count(array_unique(array_column($r, 'body'))), 1, 'semua respons identik');
+    eq(count(array_filter($r, fn($x) => $x['replay'] === false)), 1, 'tepat satu yang mengeksekusi');
+    eq(count(array_filter($r, fn($x) => $x['replay'] === true)), 2, 'sisanya replay');
+});
+
+t('Race: dua kasir menjual barang stok tinggal 1 -> hanya satu berhasil, stok tidak minus', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    Db::run('UPDATE products SET stock = 1 WHERE id = 2');
+    $sale = ['method' => 'cash', 'received' => 25000, 'items' => [item(2, 1)]];
+    $jobs = [];
+    for ($i = 0; $i < 6; $i++) {
+        $jobs[] = ['user_id' => $i % 2 === 0 ? 1 : 2, 'sale' => $sale];
+    }
+    $r = spawnWorkers($jobs);
+    $ok = array_filter($r, fn($x) => $x['ok']);
+    eq(count($ok), 1, 'tepat satu penjualan berhasil');
+    foreach ($r as $x) {
+        if (!$x['ok'] && stripos($x['error'], 'stok') === false) {
+            throw new Exception('Penolakan bukan karena stok: ' . $x['class'] . ' ' . $x['error']);
+        }
+    }
+    eq(stock(2), 0, 'stok tepat 0');
+    eq(count_of('sales'), 1, 'satu penjualan tercatat');
+    eq((int) Db::one("SELECT COUNT(*) c FROM stock_movements WHERE type='sale'")['c'], 1, 'satu mutasi stok');
+});
+
+t('Race: banyak kasir membuat faktur bersamaan -> nomor unik, berurutan, tanpa loncat', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $sale = ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]];
+    $n = 8;
+    $jobs = [];
+    for ($i = 0; $i < $n; $i++) {
+        $jobs[] = ['user_id' => $i % 2 === 0 ? 1 : 2, 'sale' => $sale];
+    }
+    $r = spawnWorkers($jobs);
+    foreach ($r as $i => $x) {
+        if (!$x['ok']) {
+            throw new Exception("Pekerja $i gagal: " . $x['class'] . ' ' . $x['error']);
+        }
+    }
+    $nums = array_column(Db::all('SELECT invoice_no FROM sales ORDER BY invoice_no'), 'invoice_no');
+    eq(count($nums), $n, 'semua penjualan tercatat');
+    eq(count(array_unique($nums)), $n, 'nomor faktur unik');
+    $seq = array_map(fn($s) => (int) substr($s, -4), $nums);
+    eq($seq, range(1, $n), 'berurutan tanpa loncat');
+    eq(stock(2), 20 - $n, 'stok tepat');
+    eq((int) Db::one("SELECT SUM(amount) s FROM cash_entries WHERE source_type='sale'")['s'], 25000 * $n, 'kas konsisten');
+});
+
 $failed = 0;
 foreach ($tests as $name => $fn) {
     try {

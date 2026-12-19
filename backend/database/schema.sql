@@ -1,4 +1,4 @@
--- KasirKu — skema database (MySQL 5.7+ / MariaDB 10.3+)
+-- KasirKu â€” skema database (MySQL 5.7+ / MariaDB 10.3+)
 -- Impor lewat phpMyAdmin pada database kosong. Jangan diimpor ke database yang sudah berisi data.
 -- Uang disimpan sebagai bilangan bulat rupiah. Kuantitas DECIMAL(12,3) (mendukung meter/kg).
 
@@ -345,4 +345,17 @@ CREATE TABLE audit_log (
   created_at DATETIME NOT NULL,
   KEY ix_audit_entity (entity, entity_id),
   KEY ix_audit_date (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Idempotency key: permintaan yang sama dikirim dua kali = satu catatan + respons yang sama.
+-- Baris dibuat di dalam transaksi bisnis yang sama (rollback = kunci lepas). Dibersihkan setelah 7 hari.
+CREATE TABLE idempotency_keys (
+  user_id BIGINT UNSIGNED NOT NULL,
+  idem_key VARCHAR(64) NOT NULL,
+  fingerprint CHAR(64) NOT NULL,
+  response_code SMALLINT NULL,
+  response_body MEDIUMTEXT NULL,
+  created_at DATETIME NOT NULL,
+  PRIMARY KEY (user_id, idem_key),
+  KEY ix_idem_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

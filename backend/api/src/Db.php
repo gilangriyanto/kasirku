@@ -24,7 +24,7 @@ final class Db
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
         ]);
-        self::$pdo->exec("SET time_zone = '+07:00'");
+        self::$pdo->exec("SET time_zone = '+07:00', SESSION innodb_lock_wait_timeout = 20");
         self::$depth = 0;
     }
 
@@ -110,6 +110,6 @@ final class Db
 
     public static function now(): string
     {
-        return date('Y-m-d H:i:s');
+        return Clock::stamp();
     }
 }

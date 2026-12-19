@@ -60,6 +60,8 @@ Skrip smoke membuat ulang database `kasirku_test` dari awal. Skrip Apache hanya 
 
 Semua respons JSON: sukses `{"data": ...}`, gagal `{"error": "pesan"}`.
 Metode selain GET wajib header `X-CSRF-Token` (nilainya dari respons login / `auth/me`).
+
+Semua POST selain `auth/*` juga wajib header `Idempotency-Key` (8-64 karakter `A-Za-z0-9_-`, dibuat klien SATU kali per transaksi/aksi dan dipakai ulang saat mencoba lagi). Permintaan yang sama dikirim ulang (tombol bayar ditekan dua kali, internet putus) tidak membuat catatan baru: respons yang sama dikirim ulang dengan header `Idempotent-Replay: true`. Kunci yang sama dengan isi berbeda ditolak (422); permintaan pertama yang masih diproses lebih dari ~20 detik membuat yang kedua menerima 409 (kirim ulang dengan kunci sama). Tanpa kunci: 400 `idempotency_key_required`.
 Akun dengan password sementara hanya bisa mengakses `auth/me` dan `auth/password` sampai password diganti.
 
 | Endpoint | Hak akses |

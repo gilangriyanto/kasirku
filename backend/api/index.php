@@ -5,6 +5,8 @@ use Kasirku\Auth;
 use Kasirku\AuthError;
 use Kasirku\CashService;
 use Kasirku\CatalogService;
+use Kasirku\ConflictError;
+use Kasirku\Idempotency;
 use Kasirku\DebtService;
 use Kasirku\Db;
 use Kasirku\DomainError;
@@ -28,6 +30,15 @@ function respond(int $status, array $data): void
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR);
+    exit;
+}
+
+/** Kirim JSON yang sudah jadi (dipakai untuk replay idempotency, supaya isinya persis sama). */
+function respond_raw(int $status, string $json): void
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo $json;
     exit;
 }
 
@@ -68,6 +79,7 @@ try {
     $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 
     $body = [];
+    $raw = '';
     if ($method === 'POST') {
         $raw = file_get_contents('php://input');
         if ($raw !== false && strlen($raw) > 1_500_000) {
@@ -163,14 +175,37 @@ try {
         respond(403, ['error' => 'Anda harus mengganti password terlebih dahulu.', 'code' => 'must_change_password']);
     }
 
-    $result = ($routes[$matched][2])($user, $params, $body);
-    respond(200, ['data' => $result]);
+    $handler = $routes[$matched][2];
+    if ($method === 'GET') {
+        respond(200, ['data' => $handler($user, $params, $body)]);
+    }
+
+    // Semua operasi yang mengubah data wajib punya Idempotency-Key (kecuali auth/*, ditangani di atas).
+    $key = trim((string) ($_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? ''));
+    if ($key === '') {
+        respond(400, [
+            'error' => 'Header Idempotency-Key wajib untuk operasi yang mengubah data. Aplikasi akan membuatnya otomatis; jika Anda melihat pesan ini, perbarui aplikasi.',
+            'code' => 'idempotency_key_required',
+        ]);
+    }
+    [$code, $json, $replay] = Idempotency::execute(
+        $user,
+        $key,
+        Idempotency::fingerprint($method, $path, $raw),
+        fn() => $handler($user, $params, $body)
+    );
+    if ($replay) {
+        header('Idempotent-Replay: true');
+    }
+    respond_raw($code, $json);
 } catch (AuthError $e) {
     respond(401, ['error' => $e->getMessage()]);
 } catch (ForbiddenError $e) {
     respond(403, ['error' => $e->getMessage()]);
 } catch (TooManyAttempts $e) {
     respond(429, ['error' => $e->getMessage()]);
+} catch (ConflictError $e) {
+    respond(409, ['error' => $e->getMessage(), 'code' => 'in_progress']);
 } catch (DomainError $e) {
     respond(422, ['error' => $e->getMessage()]);
 } catch (Throwable $e) {
