@@ -2,6 +2,16 @@
 
 > Baca file ini dulu di awal setiap sesi.
 
+## Langkah 2 - Bagian B: data master (selesai, menunggu konfirmasi untuk Bagian C)
+
+- [x] B0 PIN Pemilik 6 angka; pembersihan otomatis idempotency key > 7 hari (oportunistik 1x/jam + `backend/tools/maintenance.php` untuk cron, lihat README).
+- [x] B1 Produk: CRUD tanpa hapus, kategori, satuan dasar, qty desimal, satuan jual + konversi (checkout menerima `unit_id`), harga bertingkat, HPP, stok minimum, barcode unik + pembuat EAN-13 internal, daftar berpaginasi dengan index, audit perubahan harga/stok minimum.
+- [x] B2 Impor/ekspor CSV produk: pratinjau (tanpa menyimpan) lalu simpan dengan token konfirmasi, satu transaksi.
+- [x] B3 Kategori, satuan, pelanggan (grup harga), supplier: CRUD, nonaktifkan, hapus aman.
+- [x] B4 Pengguna: CRUD, reset password, role, nonaktifkan, Pemilik terakhir terkunci, audit.
+- [x] B5 Pengaturan toko lengkap + ubah PIN (wajib password) + validasi logo; semua tercatat.
+
+Belum / catatan Bagian B: pembelian dalam satuan jual (per dus) belum; grup harga pelanggan belum memengaruhi harga (butuh keputusan, lihat DECISIONS.md); perubahan skema masih lewat edit `schema.sql` (belum ada database produksi, jadi belum perlu migrasi `migrations/NNN_*.sql`; mulai sekarang bila sudah ada data nyata).
 ## Langkah 2 - Bagian A: keamanan transaksi (selesai, menunggu konfirmasi untuk Bagian B)
 
 - [x] A1 Idempotency key untuk semua POST non-auth (`Idempotency-Key`, tabel `idempotency_keys`): kirim ulang = satu catatan + respons sama; permintaan kedua saat yang pertama masih diproses menunggu lalu menerima respons yang sama; gagal = kunci ikut rollback.

@@ -110,7 +110,7 @@ try {
 
         ['POST', '#^auth/pin$#', function ($u, $p, $b) { PinService::set($u, (string) ($b['password'] ?? ''), (string) ($b['pin'] ?? '')); return ['ok' => true]; }],
 
-        ['GET', '#^settings$#', fn($u) => Settings::all()],
+        ['GET', '#^settings$#', fn($u) => Settings::publicAll()],
         ['POST', '#^settings$#', fn($u, $p, $b) => SettingsService::update($u, $b)],
         ['GET', '#^products$#', fn($u, $p, $b, $q) => ProductService::list($u, $q)],
         ['POST', '#^products$#', fn($u, $p, $b) => ProductService::create($u, $b)],

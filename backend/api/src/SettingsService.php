@@ -10,6 +10,21 @@ final class SettingsService
     private const BOOL = ['show_logo', 'tax_enabled', 'require_shift', 'cashier_add_customer'];
     private const MODE = ['cashier_return', 'cashier_void'];
 
+    /** Logo disimpan sebagai data URL gambar raster (bukan SVG, supaya tidak bisa membawa skrip), maksimal 200 KB. */
+    private static function assertLogo(string $v): void
+    {
+        if (!preg_match('#^data:image/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$#', $v, $m)) {
+            throw new DomainError('Logo harus gambar PNG, JPEG, WebP, atau GIF (bukan SVG).');
+        }
+        $bin = base64_decode($m[2], true);
+        if ($bin === false || strlen($bin) > 200 * 1024) {
+            throw new DomainError('Logo terlalu besar (maksimal 200 KB) atau rusak.');
+        }
+        if (@getimagesizefromstring($bin) === false) {
+            throw new DomainError('File logo bukan gambar yang valid.');
+        }
+    }
+
     public static function update(array $actor, array $in): array
     {
         if (($actor['role'] ?? '') !== 'owner') {
@@ -25,6 +40,9 @@ final class SettingsService
                 }
                 if ($k === 'store_name' && $v === '') {
                     throw new DomainError('Nama toko tidak boleh kosong.');
+                }
+                if ($k === 'logo' && $v !== '') {
+                    self::assertLogo($v);
                 }
             } elseif (in_array($k, self::BOOL, true)) {
                 $v = ($v === true || $v === 1 || $v === '1') ? '1' : (($v === false || $v === 0 || $v === '0') ? '0' : throw new DomainError("Pengaturan '$k' harus ya/tidak."));
@@ -78,7 +96,7 @@ final class SettingsService
                 Audit::log($actor, 'settings_update', 'settings', '', $before, $after);
             }
             Settings::flush();
-            return Settings::all();
+            return Settings::publicAll();
         });
     }
 }

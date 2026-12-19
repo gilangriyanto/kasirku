@@ -1399,6 +1399,67 @@ t('Race: dua Pemilik saling menurunkan bersamaan -> tetap ada minimal satu Pemil
     eq((int) Db::one("SELECT COUNT(*) c FROM users WHERE role = 'owner' AND active = 1")['c'], 1, 'tersisa satu Pemilik');
 });
 
+// ---------- Pengaturan toko & PIN (Langkah 2B-5) ----------
+
+t('Pengaturan toko: profil, struk, PPN, pembulatan, tempo bon, shift; hanya Pemilik; tervalidasi; tercatat', function () {
+    [$o, $c] = fixtures();
+    $png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    $s = \Kasirku\SettingsService::update($o, [
+        'store_name' => '  Toko Listrik Margo ', 'address' => 'Jl. Raya 12', 'phone' => '0812', 'footer' => 'Terima kasih', 'logo' => $png,
+        'paper' => '80mm', 'tax_enabled' => true, 'tax_rate' => '11', 'rounding' => 500, 'bon_due_days' => 14, 'require_shift' => false,
+        'show_logo' => '0',
+    ]);
+    eq([$s['store_name'], $s['paper'], $s['tax_enabled'], $s['rounding'], $s['bon_due_days'], $s['require_shift'], $s['show_logo']], ['Toko Listrik Margo', '80mm', '1', '500', '14', '0', '0'], 'tersimpan & dinormalkan');
+    eq(isset($s['maintenance_at']), false, 'data internal tidak ikut ke klien');
+    eq(Settings::bool('tax_enabled'), true, 'dipakai server');
+    eq(isset(Settings::publicAll()['logo']), true, 'logo tersimpan');
+    $a = audits('settings_update');
+    eq(count($a), 1, 'satu catatan');
+    eq(json_decode($a[0]['after_json'], true)['logo'], '(logo)', 'isi logo tidak ditulis ke audit');
+    eq(json_decode($a[0]['before_json'], true)['store_name'], 'Nama Toko', 'nilai sebelum');
+    // pengaturan baru dipakai transaksi: PPN 11% + tempo 14 hari
+    withShifts($o, $c);
+    $sale = SaleService::checkout($c, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 1)]]);
+    eq($sale['tax'], 2750, 'PPN 11% dari 25000');
+    eq([$sale['total'], $sale['rounding']], [28000, 250], 'total + PPN 27750 dibulatkan ke Rp500 terdekat');
+    // ditolak
+    $bad = fn(array $in, string $c2) => throws(DomainError::class, fn() => \Kasirku\SettingsService::update($o, $in), $c2);
+    $bad(['store_name' => '  '], 'Nama toko');
+    $bad(['paper' => '100mm'], 'kertas');
+    $bad(['rounding' => 250], 'Pembulatan');
+    $bad(['tax_rate' => 101], 'PPN');
+    $bad(['tax_rate' => 'abc'], 'PPN');
+    $bad(['bon_due_days' => -1], 'Tempo');
+    $bad(['bon_due_days' => 400], 'Tempo');
+    $bad(['tax_enabled' => 'mungkin'], 'ya/tidak');
+    $bad(['logo' => 'data:image/svg+xml;base64,PHN2Zy8+'], 'bukan SVG');
+    $bad(['logo' => 'data:image/png;base64,bukangambar'], 'gambar');
+    $bad(['logo' => 'http://x/y.png'], 'Logo');
+    $bad(['maintenance_at' => '2099-01-01 00:00:00'], 'tidak dikenal');
+    $bad(['store_name' => str_repeat('x', 101)], 'panjang');
+    throws(ForbiddenError::class, fn() => \Kasirku\SettingsService::update($c, ['store_name' => 'Retas']));
+    eq(Settings::str('store_name'), 'Toko Listrik Margo', 'tidak berubah oleh percobaan gagal');
+    $n = count_of('audit_log');
+    \Kasirku\SettingsService::update($o, ['paper' => '80mm']);
+    eq(count_of('audit_log'), $n, 'tanpa perubahan nilai: tidak ada catatan');
+    \Kasirku\SettingsService::update($o, ['logo' => '']);
+    eq(Settings::str('logo'), '', 'logo bisa dihapus');
+});
+
+t('Ubah PIN Pemilik: wajib password, PIN lama berhenti berlaku, PIN baru dipakai, tercatat', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    throws(DomainError::class, fn() => \Kasirku\PinService::set($o, 'salah-sandi', '735190'), 'Password');
+    throws(ForbiddenError::class, fn() => \Kasirku\PinService::set($c, PASSWORD, '735190'));
+    \Kasirku\PinService::set($o, PASSWORD, '735190');
+    $disc = ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1, 1000)]];
+    eq(reasonOf(fn() => SaleService::checkout($c, $disc + ['owner_pin' => '482913'])), 'pin_invalid', 'PIN lama ditolak');
+    SaleService::checkout($c, $disc + ['owner_pin' => '735190']);
+    eq(count(audits('pin_set')), 2, 'dua kali ubah tercatat');
+    eq(count_of('sales'), 1, 'PIN baru berlaku');
+});
+
 $failed = 0;
 foreach ($tests as $name => $fn) {
     try {

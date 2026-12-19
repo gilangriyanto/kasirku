@@ -12,6 +12,14 @@ final class Settings
         self::$cache = null;
     }
 
+    /** Pengaturan yang boleh dilihat klien (tanpa data internal seperti penanda pembersihan). */
+    public static function publicAll(): array
+    {
+        $a = self::all();
+        unset($a['maintenance_at']);
+        return $a;
+    }
+
     public static function all(): array
     {
         if (self::$cache === null) {
