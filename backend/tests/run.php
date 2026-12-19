@@ -1098,6 +1098,112 @@ t('Daftar produk: paginasi, pencarian (kode/barcode/nama), filter, batas per hal
     eq($plan['key'], 'uq_products_code', 'kode memakai index unik');
 });
 
+// ---------- Impor / ekspor CSV produk (Langkah 2B-2) ----------
+
+use Kasirku\ProductCsv;
+
+function csvPreview(array $o, string $csv, bool $update = false): array
+{
+    return ProductCsv::import($o, $csv, false, $update, null);
+}
+
+$CSV_OK = "kode;nama;kategori;satuan;harga_jual;harga_beli;desimal;stok_min;stok;harga_bertingkat;satuan_jual;barcode\n"
+    . "KBL-1;Kabel NYM 2x1.5;Kabel;meter;5000;3000;ya;20;100;50:4500|100:4200;roll:100;\n"
+    . "MCB-1;MCB 10A;Pengaman;pcs;25000;18000;tidak;5;20;;dus:12;8990001112223\n";
+
+t('CSV impor: pratinjau tidak menyimpan apa pun; konfirmasi menyimpan semua dalam satu transaksi', function () use ($CSV_OK) {
+    [$o, $c] = fixtures();
+    $before = [count_of('products'), count_of('categories'), count_of('units'), count_of('audit_log')];
+    $p = csvPreview($o, $CSV_OK);
+    eq([$p['valid'], $p['creates'], $p['updates'], count($p['errors'])], [2, 2, 0, 0], 'pratinjau valid');
+    eq($p['new_categories'], ['Kabel', 'Pengaman'], 'kategori baru dilaporkan');
+    eq($p['committed'], false, 'belum disimpan');
+    eq([count_of('products'), count_of('categories'), count_of('units'), count_of('audit_log')], $before, 'pratinjau tidak mengubah database');
+    throws(DomainError::class, fn() => ProductCsv::import($o, $CSV_OK, true, false, 'tokensalah'), 'pratinjau ulang');
+    throws(DomainError::class, fn() => ProductCsv::import($o, $CSV_OK . "X;Y;;;1000\n", true, false, $p['confirm_token']), 'berbeda');
+    $r = ProductCsv::import($o, $CSV_OK, true, false, $p['confirm_token']);
+    eq($r['committed'], true, 'tersimpan');
+    eq(count_of('products'), $before[0] + 2, 'dua produk baru');
+    $k = Db::one("SELECT * FROM products WHERE code = 'KBL-1'");
+    eq([$k['allow_decimal'], $k['stock'], $k['price'], $k['cost']], [1, '100.000', 5000, '3000.00'], 'nilai terisi');
+    eq(count(ProductService::get($o, (int) $k['id'])['tiers']), 2, 'tier');
+    eq(ProductService::get($o, (int) Db::one("SELECT id FROM products WHERE code='MCB-1'")['id'])['barcode'], '8990001112223', 'barcode');
+    eq(count(audits('product_import')), 1, 'impor tercatat');
+    throws(ForbiddenError::class, fn() => ProductCsv::import($c, $CSV_OK, false, false, null));
+});
+
+t('CSV impor: baris salah dilaporkan beserta alasan; simpan ditolak dan satu pun tidak tersimpan', function () {
+    [$o] = fixtures();
+    $csv = "kode,nama,kategori,harga_jual,harga_beli,desimal,stok\n"
+        . "OK-1,Produk Baik,Lampu,10000,5000,tidak,10\n"            // 2: valid
+        . "OK-2,Harga Titik,Lampu,12.500,5000,tidak,0\n"            // 3: harga berformat ribuan
+        . "OK-3,Stok Pecahan,Lampu,10000,5000,tidak,1.5\n"          // 4: desimal pada produk bulat
+        . "OK-4,Harga Nol,Lampu,0,5000,tidak,0\n"                   // 5
+        . "OK-1,Kode Kembar,Lampu,10000,5000,tidak,0\n"             // 6: kode dobel di file
+        . "OK-6,,Lampu,10000,5000,tidak,0\n"                        // 7: nama kosong
+        . "OK-7,Salah Desimal,Lampu,10000,5000,mungkin,0\n"         // 8
+        . "M1,Kode Sudah Ada,Lampu,10000,5000,tidak,0\n"            // 9: sudah ada di toko
+        . "OK-9,Valid Lagi,Lampu,9000,5000,ya,2.5\n";               // 10: valid
+    $p = csvPreview($o, $csv);
+    $byRow = array_column($p['errors'], 'reason', 'row');
+    eq(array_keys($byRow), [3, 4, 5, 6, 7, 8, 9], 'baris bermasalah');
+    eq(str_contains($byRow[3], 'tanpa titik'), true, 'alasan harga');
+    eq(str_contains($byRow[4], 'bulat'), true, 'alasan desimal');
+    eq(str_contains($byRow[5], 'lebih dari 0'), true, 'alasan harga nol');
+    eq(str_contains($byRow[6], 'muncul lagi'), true, 'alasan kode kembar');
+    eq(str_contains($byRow[7], 'Nama'), true, 'alasan nama');
+    eq(str_contains($byRow[8], 'ya'), true, 'alasan desimal');
+    eq(str_contains($byRow[9], 'sudah ada'), true, 'alasan kode ada');
+    eq([$p['valid'], $p['total_rows'], $p['confirm_token']], [2, 9, null], 'ringkasan; tidak ada token saat ada error');
+    $n = count_of('products');
+    throws(DomainError::class, fn() => ProductCsv::import($o, $csv, true, false, hash('sha256', $csv . '|n')), 'tidak ada data yang disimpan');
+    eq([count_of('products'), count_of('categories')], [$n, 0], 'baris valid pun tidak tersimpan; kategori tidak dibuat');
+});
+
+t('CSV impor: judul/format (kolom tak dikenal, wajib, koma/titik-koma, BOM, kosong), pembaruan produk lama', function () {
+    [$o] = fixtures();
+    throws(DomainError::class, fn() => csvPreview($o, "nama;warna;harga_jual\nA;b;1\n"), 'tidak dikenal');
+    throws(DomainError::class, fn() => csvPreview($o, "nama;kategori\nA;b\n"), "'harga_jual'");
+    throws(DomainError::class, fn() => csvPreview($o, "nama;nama;harga_jual\nA;b;1\n"), 'dobel');
+    throws(DomainError::class, fn() => csvPreview($o, "   "), 'kosong');
+    throws(DomainError::class, fn() => csvPreview($o, "nama;harga_jual\n"), 'baris data');
+    $bom = csvPreview($o, "\xEF\xBB\xBFnama,harga_jual\nA,1000\n");
+    eq($bom['valid'], 1, 'BOM + koma');
+    // perbarui produk yang sudah ada (kode M1 = MCB, stok 20)
+    $csv = "kode;nama;harga_jual;stok\nM1;MCB 10A Baru;26000;999\n";
+    $p = csvPreview($o, $csv, true);
+    eq([$p['updates'], count($p['errors']), count($p['warnings'])], [1, 0, 1], 'update + peringatan stok diabaikan');
+    ProductCsv::import($o, $csv, true, true, $p['confirm_token']);
+    $m = Db::one("SELECT name, price, stock, cost FROM products WHERE code='M1'");
+    eq([$m['name'], $m['price'], $m['stock'], $m['cost']], ['MCB 10A Baru', 26000, '20.000', '18000.00'], 'nama/harga berubah; stok & HPP (kolom tak ada) tetap');
+    eq(count(audits('product_price_change')), 1, 'perubahan harga lewat impor tercatat');
+});
+
+t('CSV ekspor: berisi semua produk (juga nonaktif), bisa diimpor ulang tanpa perubahan, aman dari CSV injection', function () {
+    [$o, $c] = fixtures();
+    newProduct($o, ['name' => '=HYPERLINK("http://x")', 'code' => 'INJ-1', 'allow_decimal' => false, 'barcode' => '5550001112223', 'tiers' => [['min_qty' => 3, 'price' => 9000]], 'sell_units' => [['name' => 'dus', 'factor' => 6]]]);
+    ProductService::setActive($o, 2, false);
+    throws(ForbiddenError::class, fn() => ProductCsv::export($c));
+    $raw = ProductCsv::export($o);
+    eq($raw->contentType, 'text/csv; charset=utf-8', 'tipe konten');
+    eq(str_starts_with($raw->body, "\xEF\xBB\xBF"), true, 'BOM untuk Excel');
+    eq(str_contains($raw->body, "'=HYPERLINK"), true, 'sel berawalan = diberi tanda petik');
+    eq(str_contains($raw->body, ";tidak\n"), true, 'produk nonaktif ikut diekspor');
+    eq(str_contains($raw->body, '3:9000'), true, 'tier diekspor');
+    // impor ulang hasil ekspor: tidak ada perubahan apa pun
+    $n = count_of('audit_log');
+    $p = csvPreview($o, $raw->body, true);
+    eq([count($p['errors']), $p['updates'], $p['creates']], [0, 3, 0], 'round-trip bersih');
+    ProductCsv::import($o, $raw->body, true, true, $p['confirm_token']);
+    eq(Db::one("SELECT name FROM products WHERE code='INJ-1'")['name'], '=HYPERLINK("http://x")', 'nama asli kembali tanpa tanda petik');
+    eq(Db::one('SELECT active FROM products WHERE id = 2')['active'], 0, 'status nonaktif terjaga');
+    eq(count_of('audit_log') - $n, 1, 'hanya catatan impor (tidak ada perubahan data)');
+    // koma sebagai pemisah
+    $comma = ProductCsv::export($o, ',');
+    eq(str_contains($comma->body, 'kode,barcode,nama'), true, 'pemisah koma');
+    eq(csvPreview($o, $comma->body, true)['valid'], 3, 'koma bisa diimpor');
+});
+
 $failed = 0;
 foreach ($tests as $name => $fn) {
     try {

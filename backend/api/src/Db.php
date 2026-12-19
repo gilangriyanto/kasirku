@@ -114,6 +114,28 @@ final class Db
         }
     }
 
+    private static int $spCounter = 0;
+
+    /**
+     * Seperti tx(), tetapi di dalam transaksi yang sudah berjalan memakai SAVEPOINT: bila gagal, hanya bagian ini
+     * yang dibatalkan (error tetap dilempar ulang). Dipakai impor CSV (pratinjau dan per baris).
+     */
+    public static function savepoint(callable $fn): mixed
+    {
+        if (self::$depth === 0) {
+            return self::tx($fn);
+        }
+        $name = 'sp' . (++self::$spCounter);
+        self::pdo()->exec("SAVEPOINT $name");
+        try {
+            $r = $fn();
+            self::pdo()->exec("RELEASE SAVEPOINT $name");
+            return $r;
+        } catch (\Throwable $e) {
+            self::pdo()->exec("ROLLBACK TO SAVEPOINT $name");
+            throw $e;
+        }
+    }
     /** Kunci baris produk (urut id supaya tidak deadlock). Hasil: [id => baris]. */
     public static function lockProducts(array $ids): array
     {

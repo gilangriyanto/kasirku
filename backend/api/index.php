@@ -15,7 +15,9 @@ use Kasirku\PurchaseService;
 use Kasirku\SaleService;
 use Kasirku\Maintenance;
 use Kasirku\PinRequiredError;
+use Kasirku\ProductCsv;
 use Kasirku\ProductService;
+use Kasirku\RawResponse;
 use Kasirku\PinService;
 use Kasirku\Settings;
 use Kasirku\SettingsService;
@@ -110,6 +112,8 @@ try {
         ['POST', '#^settings$#', fn($u, $p, $b) => SettingsService::update($u, $b)],
         ['GET', '#^products$#', fn($u, $p, $b, $q) => ProductService::list($u, $q)],
         ['POST', '#^products$#', fn($u, $p, $b) => ProductService::create($u, $b)],
+        ['GET', '#^products/export$#', fn($u, $p, $b, $q) => ProductCsv::export($u, (string) ($q['delimiter'] ?? ';'))],
+        ['POST', '#^products/import$#', fn($u, $p, $b) => ProductCsv::import($u, (string) ($b['csv'] ?? ''), ($b['mode'] ?? 'preview') === 'commit', !empty($b['update_existing']), isset($b['confirm_token']) ? (string) $b['confirm_token'] : null)],
         ['POST', '#^products/barcode$#', fn($u) => ProductService::generateBarcode($u)],
         ['GET', '#^products/(\d+)$#', fn($u, $p) => ProductService::get($u, (int) $p[0])],
         ['POST', '#^products/(\d+)$#', fn($u, $p, $b) => ProductService::update($u, (int) $p[0], $b)],
@@ -192,7 +196,15 @@ try {
 
     $handler = $routes[$matched][2];
     if ($method === 'GET') {
-        respond(200, ['data' => $handler($user, $params, $body, $query)]);
+        $out = $handler($user, $params, $body, $query);
+        if ($out instanceof RawResponse) {
+            http_response_code(200);
+            header('Content-Type: ' . $out->contentType);
+            header('Content-Disposition: attachment; filename="' . $out->filename . '"');
+            echo $out->body;
+            exit;
+        }
+        respond(200, ['data' => $out]);
     }
 
     // Semua operasi yang mengubah data wajib punya Idempotency-Key (kecuali auth/*, ditangani di atas).

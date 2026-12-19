@@ -100,3 +100,9 @@ Hasilnya sama; aman dijalankan bersamaan dengan pembersihan otomatis.
 ## Produk (Pemilik)
 
 `POST products` (buat), `POST products/{id}` (ubah sebagian; `tiers` dan `sell_units` bila dikirim MENGGANTI seluruh daftar), `POST products/{id}/active` `{active}`, `POST products/barcode` (EAN-13 internal berawalan 2). Produk tidak pernah dihapus. Satuan dasar terkunci setelah ada riwayat stok. Penjualan boleh memakai `unit_id` (satuan jual) per item; stok dan riwayat selalu dalam satuan dasar.
+
+### Impor/ekspor CSV produk (Pemilik)
+
+- `GET products/export?delimiter=;` -> unduh CSV (UTF-8 + BOM, pemisah `;` atau `,`).
+- `POST products/import` `{csv, mode:'preview'|'commit', update_existing, confirm_token}`: pratinjau tidak menyimpan apa pun dan mengembalikan baris valid/error beserta alasan + `confirm_token`; `commit` hanya jalan dengan token dari pratinjau yang isinya identik, dalam satu transaksi (satu baris salah = tidak ada yang tersimpan).
+- Kolom: `kode, barcode, nama, kategori, satuan, harga_jual, harga_beli, desimal, stok_min, stok, harga_bertingkat, satuan_jual, aktif`. Wajib: nama, harga_jual. Harga bertingkat `10:11500|100:11000`, satuan jual `roll:100|dus:12`. Kolom `stok` hanya dipakai untuk produk baru.

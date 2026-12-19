@@ -83,6 +83,14 @@ try {
   Check 'pembuat barcode EAN-13 -> 200' ($r.Code -eq 200 -and $r.Json.data.barcode -match '^2\d{12}$')
   $r = Call POST "/products/$prodId/active" @{ active = $false } $csrf $ow
   Check 'nonaktifkan produk -> 200, tidak dihapus' ($r.Code -eq 200 -and $r.Json.data.active -eq $false)
+  $x = Invoke-WebRequest -Uri "http://127.0.0.1:$Port$Base/products/export" -WebSession $ow -UseBasicParsing
+  Check 'ekspor CSV produk -> text/csv + unduhan' ($x.StatusCode -eq 200 -and $x.Headers['Content-Type'] -match 'text/csv' -and $x.Headers['Content-Disposition'] -match 'attachment' -and $x.Content -match 'kode;barcode;nama')
+  $csvText = "nama;harga_jual`nImpor Uji;1500`n"
+  $r = Call POST '/products/import' @{ csv = $csvText; mode = 'preview' } $csrf $ow
+  Check 'impor CSV pratinjau -> token konfirmasi' ($r.Code -eq 200 -and $r.Json.data.creates -eq 1 -and $r.Json.data.confirm_token)
+  $tok = $r.Json.data.confirm_token
+  $r = Call POST '/products/import' @{ csv = $csvText; mode = 'commit'; confirm_token = $tok } $csrf $ow
+  Check 'impor CSV simpan -> 200' ($r.Code -eq 200 -and $r.Json.data.committed -eq $true) $r.Text
   "== Transaksi lewat HTTP"
   $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 1 }) } $csrf $ow
   Check 'jual tanpa shift -> 422 minta buka shift' ($r.Code -eq 422 -and $r.Json.error -match 'shift')
