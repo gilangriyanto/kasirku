@@ -270,6 +270,38 @@ t('retur pembelian tempo: stok & hutang turun, tidak boleh lebih', function () {
     throws(DomainError::class, fn() => PurchaseService::returnItem($o, $id, 4), 'tidak valid');
 });
 
+t('Pembelian satuan beli: konversi ke satuan dasar, HPP rata-rata per satuan dasar, retur dalam satuan beli', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $k = newProduct($o, ['name' => 'Kabel Uji', 'price' => 6000, 'cost' => 4000, 'stock' => '100', 'sell_units' => [['name' => 'roll', 'factor' => 100]]]);
+    $kid = (int) $k['id'];
+    $roll = (int) Db::one('SELECT id FROM product_units WHERE product_id = ? AND name = ?', [$kid, 'roll'])['id'];
+    // 2 roll @ 450.000 = 900.000 untuk 200 m -> 4.500/m; HPP = (100*4000 + 900000) / 300 = 4333,33
+    $p = PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'tempo', 'due_date' => '2027-01-10', 'items' => [['product_id' => $kid, 'qty' => 2, 'unit_cost' => 450000, 'unit_id' => $roll]]]);
+    $it = $p['items'][0];
+    eq([$it['qty'], $it['unit_cost'], (int) $it['line_total'], $it['buy_unit'], $it['buy_qty'], $it['buy_unit_cost']], ['200.000', '4500.00', 900000, 'roll', '2.000', '450000.00'], 'baris pembelian');
+    eq(stock($kid), '300.000', 'stok dalam satuan dasar');
+    eq(Db::one('SELECT cost FROM products WHERE id = ?', [$kid])['cost'], '4333.33', 'HPP rata-rata per satuan dasar');
+    eq((int) $p['total'], 900000, 'total');
+    // konversi diubah belakangan: snapshot pembelian tidak berubah
+    Db::run('UPDATE product_units SET factor = 50 WHERE id = ?', [$roll]);
+    // retur 1 roll memakai faktor yang tersimpan (100), bukan faktor sekarang
+    $r = PurchaseService::returnItem($o, (int) $it['id'], 1, true);
+    eq($r['amount'], 450000, 'nilai retur 1 roll');
+    eq(stock($kid), '200.000', 'stok turun 100 m');
+    throws(DomainError::class, fn() => PurchaseService::returnItem($o, (int) $it['id'], 1.5, true), 'tidak valid');
+    throws(DomainError::class, fn() => PurchaseService::returnItem($o, (int) $it['id'], 2, true), 'tidak valid');
+    // item satuan dasar tidak bisa diretur dengan satuan beli
+    $q = PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'tempo', 'due_date' => '2027-01-10', 'items' => [['product_id' => $kid, 'qty' => 10, 'unit_cost' => 5000]]]);
+    throws(DomainError::class, fn() => PurchaseService::returnItem($o, (int) $q['items'][0]['id'], 1, true), 'satuan dasar');
+    // satuan milik produk lain ditolak; produk tanpa desimal tidak boleh menghasilkan pecahan
+    throws(DomainError::class, fn() => PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'tempo', 'due_date' => '2027-01-10', 'items' => [['product_id' => 2, 'qty' => 1, 'unit_cost' => 1000, 'unit_id' => $roll]]]), 'Satuan beli');
+    $n = newProduct($o, ['name' => 'Paku Uji', 'price' => 500, 'cost' => 300, 'allow_decimal' => true, 'stock' => '0', 'sell_units' => [['name' => 'dus', 'factor' => 12.5]]]);
+    $dus = (int) Db::one('SELECT id FROM product_units WHERE product_id = ? AND name = ?', [(int) $n['id'], 'dus'])['id'];
+    $pp = PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'tempo', 'due_date' => '2027-01-10', 'items' => [['product_id' => (int) $n['id'], 'qty' => 2, 'unit_cost' => 1000, 'unit_id' => $dus]]]);
+    throws(DomainError::class, fn() => PurchaseService::returnItem($o, (int) $pp['items'][0]['id'], '0.001', true), 'pas');
+    eq(stock((int) $n['id']), '25.000', '2 dus x 12,5 = 25');
+});
 t('pembayaran bon dialokasikan ke faktur tertua; tidak boleh melebihi saldo', function () {
     [$o, $c] = fixtures();
     withShifts($o, $c);

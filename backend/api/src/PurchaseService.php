@@ -5,7 +5,7 @@ namespace Kasirku;
 
 final class PurchaseService
 {
-    /** Input: supplier_id, items[{product_id, qty, unit_cost}], status ('paid'|'tempo'), due_date?, pay_method?, note? */
+    /** Input: supplier_id, items[{product_id, qty, unit_cost, unit_id?}] (unit_id = satuan beli di product_units; qty & unit_cost dalam satuan itu), status ('paid'|'tempo'), due_date?, pay_method?, note? */
     public static function create(array $actor, array $in): array
     {
         Permissions::require($actor, 'purchase.create');
@@ -43,7 +43,8 @@ final class PurchaseService
                 if ($pid <= 0 || $q <= 0) {
                     throw new DomainError('Jumlah minimal lebih dari 0.');
                 }
-                $parsed[] = ['pid' => $pid, 'q' => $q, 'cost' => Num::cost($it['unit_cost'] ?? null)];
+                $unitId = (int) ($it['unit_id'] ?? 0);
+                $parsed[] = ['pid' => $pid, 'q' => $q, 'cost' => Num::cost($it['unit_cost'] ?? null), 'unit_id' => $unitId];
             }
             $products = Db::lockProducts(array_column($parsed, 'pid'));
             // keadaan stok & HPP berjalan, supaya baris produk sama diproses berurutan
@@ -62,20 +63,42 @@ final class PurchaseService
                 if (!$p || !(int) $p['active']) {
                     throw new DomainError('Produk tidak ditemukan atau nonaktif.');
                 }
-                if (!(int) $p['allow_decimal'] && $l['q'] % 1000 !== 0) {
-                    throw new DomainError($p['name'] . ' hanya dapat dibeli dalam jumlah bulat.');
+                $buy = null;
+                if ($l['unit_id'] > 0) {
+                    $u = Db::one('SELECT name, factor FROM product_units WHERE id = ? AND product_id = ?', [$l['unit_id'], $l['pid']]);
+                    if (!$u) {
+                        throw new DomainError('Satuan beli tidak dikenal untuk ' . $p['name'] . '.');
+                    }
+                    $factor = Num::milli($u['factor']);
+                    $buyQ = $l['q'];
+                    $buyCost = $l['cost'];
+                    if (($buyQ * $factor) % 1000 !== 0) {
+                        throw new DomainError('Jumlah ' . $u['name'] . ' untuk ' . $p['name'] . ' tidak menghasilkan jumlah satuan dasar yang pas (maksimal 3 desimal).');
+                    }
+                    $l['q'] = intdiv($buyQ * $factor, 1000);
+                    $lineTotal = Num::line($buyCost, $buyQ);
+                    if ($l['q'] <= 0) {
+                        throw new DomainError('Jumlah minimal lebih dari 0.');
+                    }
+                    // biaya per satuan dasar = total baris / qty dasar (2 desimal; total baris tetap sumber kebenaran)
+                    $l['cost'] = round($lineTotal * 1000 / $l['q'], 2);
+                    $buy = ['unit' => $u['name'], 'factor' => $factor, 'qty' => $buyQ, 'cost' => $buyCost];
+                } else {
+                    $lineTotal = Num::line($l['cost'], $l['q']);
                 }
-                $lineTotal = Num::line($l['cost'], $l['q']);
+                if (!(int) $p['allow_decimal'] && $l['q'] % 1000 !== 0) {
+                    throw new DomainError($p['name'] . ' hanya dapat dibeli dalam jumlah bulat (dalam satuan dasar).');
+                }
                 $total += $lineTotal;
-                // HPP rata-rata bergerak
+                // HPP rata-rata bergerak per satuan dasar (memakai total baris, bukan biaya yang sudah dibulatkan)
                 $s = &$state[$l['pid']];
                 $newStock = $s['stock'] + $l['q'];
                 $s['cost'] = $s['stock'] > 0
-                    ? round(($s['stock'] * $s['cost'] + $l['q'] * $l['cost']) / $newStock, 2)
+                    ? round(($s['stock'] * $s['cost'] + $lineTotal * 1000) / $newStock, 2)
                     : $l['cost'];
                 $s['stock'] = $newStock;
                 unset($s);
-                $rows[] = $l + ['line' => $lineTotal];
+                $rows[] = $l + ['line' => $lineTotal, 'buy' => $buy];
             }
 
             $purchaseId = Db::insert(
@@ -84,8 +107,9 @@ final class PurchaseService
             );
             foreach ($rows as $r) {
                 Db::insert(
-                    'INSERT INTO purchase_items (purchase_id, product_id, product_code, product_name, qty, unit_cost, line_total) VALUES (?,?,?,?,?,?,?)',
-                    [$purchaseId, $r['pid'], $products[$r['pid']]['code'], $products[$r['pid']]['name'], Num::str($r['q']), Num::dec2($r['cost']), $r['line']]
+                    'INSERT INTO purchase_items (purchase_id, product_id, product_code, product_name, qty, unit_cost, line_total, buy_unit, buy_factor, buy_qty, buy_unit_cost) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                    [$purchaseId, $r['pid'], $products[$r['pid']]['code'], $products[$r['pid']]['name'], Num::str($r['q']), Num::dec2($r['cost']), $r['line'],
+                        $r['buy']['unit'] ?? null, isset($r['buy']) ? Num::str($r['buy']['factor']) : null, isset($r['buy']) ? Num::str($r['buy']['qty']) : null, isset($r['buy']) ? Num::dec2($r['buy']['cost']) : null]
                 );
                 Db::run(
                     "INSERT INTO stock_movements (product_id, qty, type, ref_type, ref_id, note, user_id, created_at) VALUES (?,?, 'purchase', 'purchase', ?, ?, ?, ?)",
@@ -105,10 +129,11 @@ final class PurchaseService
         });
     }
 
-    public static function returnItem(array $actor, int $purchaseItemId, mixed $qtyIn): array
+    /** $inBuyUnit = true: $qtyIn dalam satuan beli item itu (mis. 2 dus), dikonversi dengan faktor yang tersimpan saat pembelian. */
+    public static function returnItem(array $actor, int $purchaseItemId, mixed $qtyIn, bool $inBuyUnit = false): array
     {
         Permissions::require($actor, 'purchase.return');
-        return Db::tx(function () use ($actor, $purchaseItemId, $qtyIn) {
+        return Db::tx(function () use ($actor, $purchaseItemId, $qtyIn, $inBuyUnit) {
             $item = Db::one('SELECT * FROM purchase_items WHERE id = ? FOR UPDATE', [$purchaseItemId]);
             if (!$item) {
                 throw new DomainError('Item pembelian tidak ditemukan.');
@@ -119,6 +144,15 @@ final class PurchaseService
                 throw new DomainError('Data pembelian tidak ditemukan.');
             }
             $q = Num::milli($qtyIn);
+            if ($inBuyUnit) {
+                if ($item['buy_unit'] === null) {
+                    throw new DomainError('Item ini dibeli dalam satuan dasar; isi jumlah retur dalam satuan dasar.');
+                }
+                if (($q * Num::milli($item['buy_factor'])) % 1000 !== 0) {
+                    throw new DomainError('Jumlah ' . $item['buy_unit'] . ' tidak menghasilkan jumlah satuan dasar yang pas.');
+                }
+                $q = intdiv($q * Num::milli($item['buy_factor']), 1000);
+            }
             $boughtQ = Num::milli($item['qty']);
             $retQ = Num::milli($item['returned_qty']);
             if ($q <= 0 || $q > $boughtQ - $retQ || $q > Num::milli($product['stock'])) {

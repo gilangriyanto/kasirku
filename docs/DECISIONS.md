@@ -60,7 +60,7 @@ Kunci pengaturan (diubah Pemilik lewat `POST settings`, tercatat sebelum/sesudah
 - **Grup harga pelanggan** (umum / teknisi / kontraktor): diskon persen per grup, diatur Pemilik di Pengaturan (group_discount_<grup>, awal 0%). Bila diskon grup dan harga grosir sama-sama berlaku, dipakai harga TERENDAH (tidak ditumpuk). Diskon grup otomatis tidak dihitung ke batas diskon kasir; struk menampilkan potongannya (sale_items.list_price/price_source/group_discount).
 - **Kasir menambah pelanggan**: pengaturan `cashier_add_customer` (awal: mati). Mengubah/menonaktifkan pelanggan tetap hanya Pemilik.
 - Kategori/satuan/pelanggan/supplier yang sudah punya data terkait tidak bisa dihapus, hanya dinonaktifkan; yang kosong boleh dihapus (tercatat di audit).
-- Pembelian dalam satuan jual (mis. beli per dus) belum didukung; pembelian tetap dalam satuan dasar.
+- **Pembelian dalam satuan beli** (dus, roll; unit_id di item pembelian, memakai konversi product_units): stok, qty, dan HPP selalu dalam satuan dasar. HPP rata-rata dihitung dari total baris / qty dasar. Satuan beli, faktor, jumlah, dan harga per satuan beli disimpan sebagai snapshot di purchase_items; retur pembelian boleh dalam satuan beli (unit: buy) memakai faktor snapshot itu, bukan faktor terkini.
 
 ## Batas bon (Langkah 2B2)
 

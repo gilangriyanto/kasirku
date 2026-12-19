@@ -293,6 +293,10 @@ CREATE TABLE purchase_items (
   line_total BIGINT NOT NULL,
   returned_qty DECIMAL(12,3) NOT NULL DEFAULT 0,
   returned_amount BIGINT NOT NULL DEFAULT 0,
+  buy_unit VARCHAR(50) NULL,
+  buy_factor DECIMAL(12,3) NULL,
+  buy_qty DECIMAL(12,3) NULL,
+  buy_unit_cost DECIMAL(14,2) NULL,
   KEY ix_purchase_items_purchase (purchase_id),
   CONSTRAINT fk_purchase_items_purchase FOREIGN KEY (purchase_id) REFERENCES purchases (id),
   CONSTRAINT fk_purchase_items_product FOREIGN KEY (product_id) REFERENCES products (id)

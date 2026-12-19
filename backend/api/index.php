@@ -163,7 +163,7 @@ try {
         ['POST', '#^sales/items/(\d+)/return$#', fn($u, $p, $b) => SaleService::returnItem($u, (int) $p[0], $b['qty'] ?? null, (string) ($b['note'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null)],
 
         ['POST', '#^purchases$#', fn($u, $p, $b) => PurchaseService::create($u, $b)],
-        ['POST', '#^purchases/items/(\d+)/return$#', fn($u, $p, $b) => PurchaseService::returnItem($u, (int) $p[0], $b['qty'] ?? null)],
+        ['POST', '#^purchases/items/(\d+)/return$#', fn($u, $p, $b) => PurchaseService::returnItem($u, (int) $p[0], $b['qty'] ?? null, ($b['unit'] ?? null) === 'buy')],
 
         ['POST', '#^stock/adjust$#', fn($u, $p, $b) => StockService::adjust($u, (int) ($b['product_id'] ?? 0), $b['qty'] ?? null, (string) ($b['reason'] ?? ''))],
         ['POST', '#^stock/counts$#', fn($u) => StockService::createCount($u)],
