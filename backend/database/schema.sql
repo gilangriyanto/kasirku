@@ -204,6 +204,8 @@ CREATE TABLE sales (
   KEY ix_sales_date (sold_at),
   KEY ix_sales_customer (customer_id, method),
   KEY ix_sales_shift (shift_id),
+  KEY ix_sales_report (status, sold_at, cashier_id, method, total, tax),
+  KEY ix_sales_method_status (method, status),
   CONSTRAINT fk_sales_cashier FOREIGN KEY (cashier_id) REFERENCES users (id),
   CONSTRAINT fk_sales_customer FOREIGN KEY (customer_id) REFERENCES customers (id),
   CONSTRAINT fk_sales_shift FOREIGN KEY (shift_id) REFERENCES shifts (id)
@@ -233,6 +235,8 @@ CREATE TABLE sale_items (
   refunded_amount BIGINT NOT NULL DEFAULT 0,
   KEY ix_sale_items_sale (sale_id),
   KEY ix_sale_items_product (product_id),
+  KEY ix_sale_items_report (sale_id, product_id, qty, unit_cost, paid_line, returned_qty, refunded_amount),
+  KEY ix_sale_items_nocost (unit_cost, sale_id),
   CONSTRAINT fk_sale_items_sale FOREIGN KEY (sale_id) REFERENCES sales (id),
   CONSTRAINT fk_sale_items_product FOREIGN KEY (product_id) REFERENCES products (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -249,6 +253,7 @@ CREATE TABLE sale_returns (
   user_id BIGINT UNSIGNED NOT NULL,
   created_at DATETIME NOT NULL,
   KEY ix_sale_returns_sale (sale_id),
+  KEY ix_sale_returns_date (created_at),
   CONSTRAINT fk_sale_returns_sale FOREIGN KEY (sale_id) REFERENCES sales (id),
   CONSTRAINT fk_sale_returns_item FOREIGN KEY (sale_item_id) REFERENCES sale_items (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

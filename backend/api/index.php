@@ -167,6 +167,16 @@ try {
         ['GET', '#^held/(\d+)$#', fn($u, $p) => HeldCartService::resume($u, (int) $p[0])],
         ['POST', '#^held/(\d+)/discard$#', fn($u, $p) => HeldCartService::discard($u, (int) $p[0])],
 
+        ['GET', '#^dashboard$#', fn($u, $p, $b, $q) => ReportService::dashboard($u, $q)],
+        ['GET', '#^reports/([a-z]+)$#', function ($u, $p, $b, $q) {
+            if (($q['format'] ?? '') === 'csv') {
+                return ReportService::csv($u, $p[0], $q);
+            }
+            return ReportService::run($u, $p[0], $q);
+        }],
+        ['GET', '#^audit$#', fn($u, $p, $b, $q) => AuditService::list($u, $q)],
+        ['GET', '#^audit/actions$#', fn($u) => AuditService::actions($u)],
+
         ['POST', '#^purchases$#', fn($u, $p, $b) => PurchaseService::create($u, $b)],
         ['POST', '#^purchases/items/(\d+)/return$#', fn($u, $p, $b) => PurchaseService::returnItem($u, (int) $p[0], $b['qty'] ?? null, ($b['unit'] ?? null) === 'buy')],
 

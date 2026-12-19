@@ -14,6 +14,9 @@ use Kasirku\DebtService;
 use Kasirku\DomainError;
 use Kasirku\ForbiddenError;
 use Kasirku\HeldCartService;
+use Kasirku\ReportService;
+use Kasirku\Csv;
+use Kasirku\AuditService;
 use Kasirku\PurchaseService;
 use Kasirku\SaleService;
 use Kasirku\Settings;
@@ -349,6 +352,377 @@ t('Transaksi ditahan: stok tidak berkurang, harga dihitung ulang saat dilanjutka
     throws(DomainError::class, fn() => HeldCartService::hold($c2, ['items' => [['product_id' => 2, 'qty' => 0]]]));
     HeldCartService::discard($o, (int) HeldCartService::list($o)[0]['id']);
     eq(count(HeldCartService::list($o)), HeldCartService::MAX_PER_USER - 1, 'Pemilik membuang milik kasir');
+});
+function rnd_div(int $a, int $b, int $c): int
+{
+    // round(a*b/c) setengah ke atas, murni integer (pembanding independen terhadap SQL ROUND)
+    return intdiv(2 * $a * $b + $c, 2 * $c);
+}
+
+function cogs_of(string $qty, string $cost): int
+{
+    $m = (int) round((float) $qty * 1000);
+    $cents = (int) round((float) $cost * 100);
+    return intdiv(2 * $m * $cents + 100000, 200000);
+}
+
+t('Laporan: angka pasti (penjualan, retur, void, laba, HPP belum diketahui, kasir, stok, hutang-piutang, arus kas), filter, dan hak akses', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $p3 = (int) newProduct($o, ['name' => 'Tanpa HPP', 'price' => 10000, 'cost' => 0, 'allow_decimal' => false, 'stock' => '100'])['id'];
+    atWib('2026-12-19T10:00:00+07:00', function () use ($o, $c) {
+        SaleService::checkout($c, ['method' => 'cash', 'received' => 50000, 'items' => [item(2, 2)]]);               // S1 50.000 (HPP 36.000)
+        SaleService::checkout($c, ['method' => 'qris', 'items' => [item(1, 10)]]);                                   // S2 50.000 (HPP 30.000)
+        SaleService::checkout($o, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 1)]]);                 // S3 25.000 bon
+        $s4 = SaleService::checkout($c, ['method' => 'cash', 'received' => 25000, 'items' => [item(2, 1)]]);         // S4 dibatalkan
+        SaleService::void($o, (int) $s4['id'], 'Salah input');
+    });
+    $p3 = (int) Db::one("SELECT id FROM products WHERE name = 'Tanpa HPP'")['id'];
+    atWib('2026-12-20T10:00:00+07:00', function () use ($o, $c, $p3) {
+        SaleService::returnItem($o, (int) Db::one('SELECT id FROM sale_items WHERE sale_id = 1')['id'], 1);          // retur 1 MCB: refund 25.000, HPP 18.000
+        SaleService::checkout($c, ['method' => 'cash', 'received' => 30000, 'items' => [item($p3, 3)]]);             // S5 30.000, HPP 0
+        Db::run('UPDATE products SET min_stock = 30 WHERE id = 2');
+
+        $r = ReportService::run($o, 'sales', ['from' => '2026-12-01', 'to' => '2026-12-31']);
+        eq(array_column($r['rows'], 'period'), ['2026-12-19', '2026-12-20'], 'periode harian');
+        eq([$r['rows'][0]['transactions'], $r['rows'][0]['sales'], $r['rows'][0]['returns'], $r['rows'][0]['net']], [3, 125000, 0, 125000], '19 Des');
+        eq([$r['rows'][1]['transactions'], $r['rows'][1]['sales'], $r['rows'][1]['returns'], $r['rows'][1]['net']], [1, 30000, 25000, 5000], '20 Des: retur mengurangi pada tanggal retur');
+        eq([$r['totals']['transactions'], $r['totals']['sales'], $r['totals']['returns'], $r['totals']['net']], [4, 155000, 25000, 130000], 'total');
+        eq($r['totals']['void_count'], 0, 'void tidak ditampilkan bila tidak diminta');
+        $rv = ReportService::run($o, 'sales', ['from' => '2026-12-01', 'to' => '2026-12-31', 'include_void' => '1']);
+        eq([$rv['totals']['void_count'], $rv['totals']['void_total'], $rv['totals']['net']], [1, 25000, 130000], 'void ditampilkan terpisah, tidak dihitung');
+        $m = ReportService::run($o, 'sales', ['from' => '2026-12-01', 'to' => '2026-12-31', 'group' => 'month']);
+        eq([count($m['rows']), $m['rows'][0]['period'], $m['rows'][0]['net']], [1, '2026-12', 130000], 'bulanan');
+        eq(ReportService::run($o, 'sales', ['from' => '2026-12-01', 'to' => '2026-12-31', 'method' => 'qris'])['totals']['sales'], 50000, 'filter metode');
+        eq(ReportService::run($o, 'sales', ['from' => '2026-12-01', 'to' => '2026-12-31', 'cashier_id' => 1])['totals']['sales'], 25000, 'filter kasir (ID)');
+        eq(ReportService::run($o, 'sales', ['from' => '2026-12-20', 'to' => '2026-12-20', 'method' => 'cash'])['totals']['net'], 5000, 'tanggal tunggal + metode');
+        eq(ReportService::run($o, 'sales', ['from' => '2026-12-20', 'to' => '2026-12-20'])['rows'][0]['period'], '2026-12-20', 'batas akhir tanggal inklusif');
+        eq(ReportService::run($o, 'sales', ['from' => '2026-11-01', 'to' => '2026-11-30'])['rows'], [], 'periode kosong');
+
+        $pf = ReportService::run($o, 'profit', ['from' => '2026-12-01', 'to' => '2026-12-31']);
+        eq([$pf['totals']['net_sales'], $pf['totals']['cogs'], $pf['totals']['gross_profit']], [130000, 66000, 64000], 'laba kotor = bersih - HPP (retur mengurangi HPP juga)');
+        eq([$pf['totals']['unknown_cost_revenue'], $pf['totals']['gross_profit_known']], [30000, 34000], 'HPP belum diketahui dipisah');
+        eq([$pf['unknown_cost']['product_count'], $pf['unknown_cost']['products'][0]['name'], $pf['unknown_cost']['products'][0]['revenue']], [1, 'Tanpa HPP', 30000], 'produk HPP 0 ditandai');
+
+        $pr = ReportService::run($o, 'products', ['from' => '2026-12-01', 'to' => '2026-12-31', 'limit' => 2]);
+        eq(count($pr['rows']), 2, 'limit');
+        eq([$pr['rows'][0]['name'], (float) $pr['rows'][0]['qty']], ['Kabel NYM 2x1.5', 10.0], 'terlaris menurut jumlah');
+        $ps = ReportService::run($o, 'products', ['from' => '2026-12-01', 'to' => '2026-12-31', 'by' => 'revenue']);
+        eq([$ps['rows'][0]['name'], $ps['rows'][0]['revenue'], $ps['rows'][1]['name'], $ps['rows'][1]['revenue']], ['Kabel NYM 2x1.5', 50000, 'MCB 10A', 50000], 'menurut nilai bersih dari retur (MCB 50.000 setelah retur 25.000 + bon 25.000; seri diurutkan nama)');
+
+        $ca = ReportService::run($o, 'cashiers', ['from' => '2026-12-01', 'to' => '2026-12-31']);
+        eq(array_map(fn($r) => [$r['cashier'], $r['transactions'], $r['sales'], $r['returns'], $r['net']], $ca['rows']), [['Kasir', 3, 130000, 25000, 105000], ['Pemilik', 1, 25000, 0, 25000]], 'per kasir');
+
+        $st = ReportService::run($o, 'stock', []);
+        eq($st['totals']['value'], 270000 + 18 * 18000 + 0, 'nilai persediaan');
+        eq($st['cost_unknown_count'], 1, 'stok HPP belum diketahui ditandai');
+        eq(ReportService::run($o, 'stock', ['category_id' => 99999])['rows'], [], 'filter kategori');
+
+        $d = ReportService::run($o, 'debts', []);
+        eq([$d['receivable_total'], $d['receivable_overdue'], $d['payable_total']], [25000, 0, 0], 'piutang dari faktur bon terbuka');
+        eq($d['rows'][0]['name'], 'Budi', 'rincian per pelanggan');
+        Db::run("UPDATE sales SET due_date = '2026-12-01' WHERE method = 'bon'");
+        eq(ReportService::run($o, 'debts', [])['receivable_overdue'], 25000, 'lewat jatuh tempo');
+        PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'tempo', 'due_date' => '2026-12-25', 'items' => [['product_id' => 2, 'qty' => 1, 'unit_cost' => 18000]]]);
+        eq(ReportService::run($o, 'debts', [])['payable_total'], 18000, 'hutang supplier');
+
+        $cf = ReportService::run($o, 'cashflow', ['from' => '2026-12-01', 'to' => '2026-12-31']);
+        $ledger = 0;
+        foreach (Db::all('SELECT direction, amount FROM cash_entries') as $e) {
+            $ledger += $e['direction'] === 'in' ? (int) $e['amount'] : -(int) $e['amount'];
+        }
+        eq($cf['closing_balance'], $ledger, 'saldo kas laporan = buku kas');
+        eq(array_sum(array_column($cf['rows'], 'net')) + $cf['opening_balance'], $ledger, 'selisih per periode konsisten');
+        $cat = [];
+        foreach ($cf['by_category'] as $x) {
+            $cat[$x['category'] . '/' . $x['direction']] = $x['amount'];
+        }
+        eq($cat['Penjualan Tunai/in'] ?? 0, 105000, 'kas masuk penjualan tunai (S1+S4+S5)');
+        eq($cat['Void Penjualan/out'] ?? 0, 25000, 'kas keluar void');
+
+        $db = ReportService::dashboard($o, []);
+        eq([$db['today']['sales'], $db['today']['returns'], $db['today']['net_sales'], $db['today']['transactions']], [30000, 25000, 5000, 1], 'dashboard hari ini (WIB)');
+        eq($db['today']['unknown_cost_revenue'], 30000, 'dashboard menandai HPP belum diketahui');
+        eq(count($db['chart']['points']), 7, 'grafik 7 hari terisi nol');
+        eq([$db['chart']['points'][5]['date'], $db['chart']['points'][5]['net'], $db['chart']['points'][6]['net'], $db['chart']['points'][0]['net']], ['2026-12-19', 125000, 5000, 0], 'titik grafik');
+        eq(count(ReportService::dashboard($o, ['days' => 30])['chart']['points']), 30, 'grafik 30 hari');
+        eq([$db['top_products']['period']['days'], $db['top_products']['period']['from'], $db['top_products']['period']['to']], [7, '2026-12-14', '2026-12-20'], 'periode top produk sama dengan grafik');
+        eq(str_contains($db['top_products']['period']['label'], '7 hari terakhir'), true, 'label periode');
+        eq(str_contains(ReportService::dashboard($o, ['days' => 14])['top_products']['period']['label'], '14 hari terakhir'), true, 'label ikut pilihan');
+        eq(count($db['top_products']['items']) <= 5, true, 'maksimal 5');
+        eq($db['low_stock']['count'], 1, 'stok menipis (MCB 18 <= 30)');
+        eq([$db['receivable']['total'], $db['receivable']['overdue_total'], $db['receivable']['overdue_invoices']], [25000, 25000, 1], 'piutang & bon jatuh tempo');
+        eq($db['unknown_cost_products'], 1, 'jumlah produk HPP belum diketahui');
+        throws(DomainError::class, fn() => ReportService::dashboard($o, ['days' => 10]), '7, 14');
+
+        throws(ForbiddenError::class, fn() => ReportService::run($c, 'sales', []));
+        throws(ForbiddenError::class, fn() => ReportService::dashboard($c, []));
+        throws(ForbiddenError::class, fn() => ReportService::csv($c, 'sales', []));
+        throws(DomainError::class, fn() => ReportService::run($o, 'sales', ['from' => '2026-12-31', 'to' => '2026-12-01']), 'Tanggal awal');
+        throws(DomainError::class, fn() => ReportService::run($o, 'sales', ['from' => '31-12-2026']), 'tidak valid');
+        throws(DomainError::class, fn() => ReportService::run($o, 'sales', ['group' => 'tahun']), 'harian');
+        throws(DomainError::class, fn() => ReportService::run($o, 'sales', ['method' => 'kartu']), 'Metode');
+        throws(DomainError::class, fn() => ReportService::run($o, 'sales', ['from' => '2020-01-01', 'to' => '2026-12-31']), 'maksimal');
+        throws(DomainError::class, fn() => ReportService::run($o, 'rahasia', []), 'tidak dikenal');
+    });
+});
+
+/** Dunia acak: banyak transaksi campuran. Kembalikan [owner, cashier]. */
+function random_world(int $seed, int $days = 100, int $opsPerDay = 4): array
+{
+    mt_srand($seed);
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    \Kasirku\SettingsService::update($o, ['tax_enabled' => 1, 'tax_rate' => 11, 'rounding' => 100]);
+    Db::run('UPDATE products SET stock = 1000000');
+    $p3 = (int) newProduct($o, ['name' => 'Tanpa HPP', 'price' => 10000, 'cost' => 0, 'allow_decimal' => false, 'stock' => '100000'])['id'];
+    $p4 = (int) newProduct($o, ['name' => 'Meteran', 'price' => 12345, 'cost' => 8000.5, 'allow_decimal' => true, 'stock' => '100000'])['id'];
+    $pids = [1, 2, $p3, $p4];
+    $start = strtotime('2026-10-01');
+    for ($d = 0; $d < $days; $d++) {
+        $date = date('Y-m-d', $start + $d * 86400);
+        for ($k = 0; $k < $opsPerDay; $k++) {
+            $iso = sprintf('%sT%02d:%02d:00+07:00', $date, mt_rand(8, 20), mt_rand(0, 59));
+            atWib($iso, function () use ($o, $c, $pids) {
+                $roll = mt_rand(1, 100);
+                try {
+                    if ($roll <= 72) {
+                        $items = [];
+                        foreach (array_rand(array_flip($pids), mt_rand(1, 3)) as $pid) {
+                            $pid = (int) $pid;
+                            $dec = in_array($pid, [1, $pids[3]], true);
+                            $qty = $dec ? mt_rand(1, 400) / 10 : mt_rand(1, 6);
+                            $items[] = ['product_id' => $pid, 'qty' => (string) $qty, 'discount' => 0];
+                        }
+                        $method = ['cash', 'qris', 'transfer', 'bon'][mt_rand(0, 3)];
+                        $actor = mt_rand(0, 2) === 0 ? $o : $c;
+                        $in = ['method' => $method, 'items' => $items, 'received' => 50000000];
+                        if ($method === 'bon') {
+                            $in['customer_id'] = 1;
+                        }
+                        if ($actor['role'] === 'owner' && mt_rand(0, 3) === 0) {
+                            $in['discount_type'] = 'rp';
+                            $in['discount_value'] = 500;
+                        }
+                        SaleService::checkout($actor, $in);
+                    } elseif ($roll <= 80) {
+                        $ids = Db::all("SELECT id FROM sales WHERE status = 'completed'");
+                        if ($ids) {
+                            SaleService::void($o, (int) $ids[mt_rand(0, count($ids) - 1)]['id'], 'uji acak');
+                        }
+                    } elseif ($roll <= 92) {
+                        $its = Db::all("SELECT si.id, si.qty, si.returned_qty FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE s.status = 'completed' AND si.qty > si.returned_qty");
+                        if ($its) {
+                            $it = $its[mt_rand(0, count($its) - 1)];
+                            $left = (float) $it['qty'] - (float) $it['returned_qty'];
+                            $dec = fmod((float) $it['qty'], 1.0) != 0.0;
+                            $q = $dec ? round($left * mt_rand(1, 10) / 10, 1) : mt_rand(1, (int) $left);
+                            if ($q > 0) {
+                                SaleService::returnItem($o, (int) $it['id'], (string) $q);
+                            }
+                        }
+                    } elseif ($roll <= 97) {
+                        $bal = DebtService::customerBalance(1);
+                        if ($bal > 0) {
+                            DebtService::payCustomer($c, 1, mt_rand(1, $bal), ['cash', 'qris'][mt_rand(0, 1)]);
+                        }
+                    } else {
+                        \Kasirku\CashService::manual($o, mt_rand(0, 1) ? 'in' : 'out', 'Lain-lain', 'uji acak', mt_rand(1000, 90000));
+                    }
+                } catch (DomainError $e) {
+                    // aksi acak yang tidak sah (mis. melebihi saldo) dilewati; yang diuji adalah angka laporannya
+                }
+            });
+        }
+    }
+    return [$o, $c];
+}
+
+function reconcile_world(array $o, int $seed): void
+{
+    $all = ['from' => '2026-09-01', 'to' => '2027-03-31'];
+    $msg = " (seed $seed)";
+    // --- hitung ulang SENDIRI dari tabel mentah, tanpa memakai SQL laporan
+    $sales = Db::all('SELECT * FROM sales');
+    $byId = [];
+    foreach ($sales as $s) {
+        $byId[(int) $s['id']] = $s;
+    }
+    $expSales = 0; $expTax = 0; $expN = 0; $expVoid = 0; $expVoidN = 0; $perMonth = []; $perCashier = []; $perMethod = [];
+    foreach ($sales as $s) {
+        if ($s['status'] === 'void') {
+            $expVoid += (int) $s['total']; $expVoidN++;
+            continue;
+        }
+        $expSales += (int) $s['total']; $expTax += (int) $s['tax']; $expN++;
+        $m = substr($s['sold_at'], 0, 7);
+        $perMonth[$m] = ($perMonth[$m] ?? 0) + (int) $s['total'];
+        $perCashier[(int) $s['cashier_id']] = ($perCashier[(int) $s['cashier_id']] ?? 0) + (int) $s['total'];
+        $perMethod[$s['method']] = ($perMethod[$s['method']] ?? 0) + (int) $s['total'];
+    }
+    $expRet = 0; $expRetTax = 0; $expRetCogs = 0; $expRetUnk = 0; $retMonth = [];
+    foreach (Db::all('SELECT r.*, si.unit_cost FROM sale_returns r JOIN sale_items si ON si.id = r.sale_item_id') as $r) {
+        $s = $byId[(int) $r['sale_id']];
+        if ($s['status'] !== 'completed') {
+            continue;
+        }
+        $expRet += (int) $r['refund_amount'];
+        $tax = (int) $s['total'] > 0 ? rnd_div((int) $r['refund_amount'], (int) $s['tax'], (int) $s['total']) : 0;
+        $expRetTax += $tax;
+        $expRetCogs += cogs_of($r['qty'], $r['unit_cost']);
+        $expRetUnk += (float) $r['unit_cost'] == 0.0 ? (int) $r['refund_amount'] - $tax : 0;
+        $m = substr($r['created_at'], 0, 7);
+        $retMonth[$m] = ($retMonth[$m] ?? 0) + (int) $r['refund_amount'];
+    }
+    $expCogs = 0; $expUnk = 0;
+    foreach (Db::all('SELECT si.*, s.total st, s.tax stax FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE s.status = \'completed\'') as $i) {
+        $expCogs += cogs_of($i['qty'], $i['unit_cost']);
+        if ((float) $i['unit_cost'] == 0.0) {
+            $expUnk += (int) $i['paid_line'] - ((int) $i['st'] > 0 ? rnd_div((int) $i['paid_line'], (int) $i['stax'], (int) $i['st']) : 0);
+        }
+    }
+
+    // --- 1. total penjualan laporan = jumlah faktur - retur - void
+    $r = ReportService::run($o, 'sales', $all + ['include_void' => '1']);
+    eq([$r['totals']['sales'], $r['totals']['returns'], $r['totals']['net']], [$expSales, $expRet, $expSales - $expRet], 'penjualan/retur/bersih' . $msg);
+    eq([$r['totals']['transactions'], $r['totals']['void_count'], $r['totals']['void_total']], [$expN, $expVoidN, $expVoid], 'jumlah transaksi & void' . $msg);
+    eq(array_sum(array_column($r['rows'], 'sales')), $expSales, 'jumlah baris harian = total' . $msg);
+    eq([$expN > 100, $expVoidN > 0, $expRet > 0], [true, true, true], 'data acak cukup beragam (transaksi=' . $expN . ', void=' . $expVoidN . ', retur=' . $expRet . ')' . $msg);
+    $mon = ReportService::run($o, 'sales', $all + ['group' => 'month']);
+    foreach ($mon['rows'] as $row) {
+        eq([$row['sales'], $row['returns']], [$perMonth[$row['period']] ?? 0, $retMonth[$row['period']] ?? 0], 'bulan ' . $row['period'] . $msg);
+    }
+    foreach ($perMethod as $method => $sum) {
+        eq(ReportService::run($o, 'sales', $all + ['method' => $method])['totals']['sales'], $sum, "metode $method" . $msg);
+    }
+    $caTot = ReportService::run($o, 'cashiers', $all);
+    eq($caTot['totals']['sales'], $expSales, 'jumlah per kasir = total' . $msg);
+    eq($caTot['totals']['returns'], $expRet, 'retur per kasir = total' . $msg);
+    foreach ($caTot['rows'] as $row) {
+        eq($row['sales'], $perCashier[$row['cashier_id']] ?? 0, 'kasir ' . $row['cashier_id'] . $msg);
+    }
+
+    // --- 2. laba
+    $pf = ReportService::run($o, 'profit', $all);
+    $net = $expSales - $expRet;
+    eq([$pf['totals']['net_sales'], $pf['totals']['tax'], $pf['totals']['cogs']], [$net, $expTax - $expRetTax, $expCogs - $expRetCogs], 'laba: bersih/PPN/HPP' . $msg);
+    eq($pf['totals']['gross_profit'], $net - ($expTax - $expRetTax) - ($expCogs - $expRetCogs), 'laba kotor' . $msg);
+    eq($pf['totals']['unknown_cost_revenue'], $expUnk - $expRetUnk, 'pendapatan HPP belum diketahui' . $msg);
+    eq(array_sum(array_column($pf['rows'], 'gross_profit')), $pf['totals']['gross_profit'], 'laba per hari dijumlah = total' . $msg);
+
+    // --- 3. saldo kas laporan = buku kas
+    $ledger = 0;
+    foreach (Db::all('SELECT direction, amount FROM cash_entries') as $e) {
+        $ledger += $e['direction'] === 'in' ? (int) $e['amount'] : -(int) $e['amount'];
+    }
+    $cf = ReportService::run($o, 'cashflow', $all);
+    eq($cf['closing_balance'], $ledger, 'saldo kas laporan = buku kas' . $msg);
+    $cfMid = ReportService::run($o, 'cashflow', ['from' => '2026-11-01', 'to' => '2026-11-30']);
+    eq($cfMid['closing_balance'] - $cfMid['opening_balance'], $cfMid['totals']['net'], 'arus kas satu bulan konsisten' . $msg);
+    $before = 0; $upto = 0;
+    foreach (Db::all('SELECT direction, amount, entry_at FROM cash_entries') as $e) {
+        $v = $e['direction'] === 'in' ? (int) $e['amount'] : -(int) $e['amount'];
+        $before += $e['entry_at'] < '2026-11-01 00:00:00' ? $v : 0;
+        $upto += $e['entry_at'] < '2026-12-01 00:00:00' ? $v : 0;
+    }
+    eq([$cfMid['opening_balance'], $cfMid['closing_balance']], [$before, $upto], 'saldo awal/akhir bulan = buku kas dihitung ulang' . $msg);
+
+    // --- 4. piutang laporan = jumlah faktur bon terbuka
+    $open = 0;
+    foreach ($sales as $s) {
+        if ($s['method'] === 'bon' && $s['status'] === 'completed') {
+            $open += max(0, (int) $s['total'] - (int) $s['returned_total'] - (int) $s['paid_total']);
+        }
+    }
+    $d = ReportService::run($o, 'debts', []);
+    eq($d['receivable_total'], $open, 'piutang = faktur bon terbuka' . $msg);
+    eq($d['receivable_total'], DebtService::customerBalance(1), 'piutang = saldo pelanggan' . $msg);
+    eq($open > 0, true, 'ada piutang di data acak' . $msg);
+
+    // --- 5. persediaan: nilai = stok x HPP; stok = jumlah mutasi
+    $val = 0;
+    foreach (Db::all('SELECT stock, cost FROM products WHERE active = 1') as $p) {
+        $val += cogs_of($p['stock'], $p['cost']);
+    }
+    eq(ReportService::run($o, 'stock', [])['totals']['value'], $val, 'nilai persediaan' . $msg);
+}
+
+t('Rekonsiliasi laporan dengan data acak (2 seed): penjualan, retur, void, laba, kas, piutang, persediaan', function () {
+    foreach ([20261220, 77] as $seed) {
+        [$o] = random_world($seed);
+        reconcile_world($o, $seed);
+    }
+});
+t('CSV laporan: BOM UTF-8, pemisah ;, angka tanpa ribuan (desimal koma), nama dengan koma/kutip/baris baru, anti rumus', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $tricky = "Kabel \"Super\", 2x1,5; uji\nbaris baru";
+    $n = newProduct($o, ['name' => $tricky, 'price' => 1234567, 'cost' => 1000000.5, 'allow_decimal' => true, 'stock' => '1234.5']);
+    $f = newProduct($o, ['name' => '=HYPERLINK("http://x")', 'price' => 1000, 'cost' => 500, 'allow_decimal' => false, 'stock' => '3']);
+    $raw = ReportService::csv($o, 'stock', [])->body;
+    eq(substr($raw, 0, 3), "\xEF\xBB\xBF", 'BOM UTF-8');
+    eq(substr_count($raw, "\r\n") >= 4, true, 'akhir baris CRLF');
+    $fh = fopen('php://memory', 'w+');
+    fwrite($fh, substr($raw, 3));
+    rewind($fh);
+    $rows = [];
+    while (($r = fgetcsv($fh, 0, ';', '"', '')) !== false) {
+        $rows[] = $r;
+    }
+    eq($rows[0], ['Kode', 'Produk', 'Kategori', 'Satuan', 'Stok', 'Harga Beli', 'Nilai', 'Catatan'], 'judul kolom');
+    $byName = [];
+    foreach (array_slice($rows, 1) as $r) {
+        $byName[$r[1]] = $r;
+    }
+    eq(isset($byName[$tricky]), true, 'nama dengan koma, titik koma, kutip, dan baris baru kembali utuh');
+    eq($byName[$tricky][4], '1234,5', 'stok desimal memakai koma, tanpa ribuan');
+    eq($byName[$tricky][5], '1000000,5', 'harga beli desimal memakai koma');
+    eq($byName[$tricky][6], '1234500617', 'nilai bulat tanpa titik ribuan (1234,5 x 1000000,5)');
+    eq(isset($byName["'=HYPERLINK(\"http://x\")"]), true, 'sel teks berawalan = diberi awalan agar tidak jadi rumus');
+    eq(array_sum(array_map(fn($r) => str_contains($r[6], '.') || str_contains($r[6], ',') ? 1 : 0, array_slice($rows, 1))), 0, 'tidak ada pemisah ribuan/desimal di kolom uang');
+    eq(end($rows)[1], 'Total', 'baris total');
+    // unit: Csv langsung
+    eq(Csv::cell(-5000, 'money'), '-5000', 'angka negatif');
+    eq(Csv::cell('12.500', 'qty'), '12,5', 'qty tanpa nol di belakang');
+    eq(Csv::cell('3.000', 'qty'), '3', 'qty bulat');
+    eq(Csv::cell('a;b', 'text'), '"a;b"', 'kutip bila ada ;');
+    eq(Csv::cell('-x', 'text'), "'-x", 'teks berawalan -');
+    eq(Csv::cell(null), '', 'null kosong');
+    // semua laporan bisa diekspor
+    foreach (['sales', 'profit', 'products', 'cashiers', 'stock', 'debts', 'cashflow'] as $name) {
+        $resp = ReportService::csv($o, $name, ['from' => '2026-01-01', 'to' => '2026-12-31']);
+        eq([str_starts_with($resp->body, "\xEF\xBB\xBF"), str_starts_with($resp->contentType, 'text/csv'), str_ends_with($resp->filename, '.csv')], [true, true, true], "ekspor $name");
+    }
+});
+
+t('Audit log: hanya Pemilik; filter pengguna, jenis aksi, entitas, tanggal; urutan terbaru; paginasi', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    atWib('2026-12-10T09:00:00+07:00', function () use ($o, $c) {
+        SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+    });
+    atWib('2026-12-11T09:00:00+07:00', function () use ($o, $c) {
+        $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+        SaleService::void($o, (int) $s['id'], 'uji');
+    });
+    throws(ForbiddenError::class, fn() => AuditService::list($c, []));
+    throws(ForbiddenError::class, fn() => AuditService::actions($c));
+    $all = AuditService::list($o, []);
+    eq($all['total'] >= 4, true, 'ada catatan');
+    eq($all['rows'][0]['id'] > $all['rows'][1]['id'], true, 'terbaru dulu');
+    $sales = AuditService::list($o, ['action' => 'sale_create']);
+    eq([$sales['total'], $sales['rows'][0]['user_name'], $sales['rows'][0]['entity']], [2, 'Kasir', 'sale'], 'filter jenis aksi');
+    eq(AuditService::list($o, ['user_id' => 1, 'action' => 'sale_void'])['total'], 1, 'filter pengguna + aksi');
+    eq(AuditService::list($o, ['user_id' => 2, 'action' => 'sale_void'])['total'], 0, 'kasir tidak membatalkan');
+    eq(AuditService::list($o, ['action' => 'sale_create', 'from' => '2026-12-11', 'to' => '2026-12-11'])['total'], 1, 'filter satu tanggal (inklusif)');
+    eq(AuditService::list($o, ['action' => 'sale_create', 'from' => '2026-12-12'])['total'], 0, 'setelah tanggal');
+    eq(AuditService::list($o, ['entity' => 'sale', 'entity_id' => '1'])['total'] >= 1, true, 'filter entitas');
+    eq(isset($sales['rows'][0]['after']['invoice']), true, 'detail sesudah ter-decode');
+    $p = AuditService::list($o, ['per_page' => 2, 'page' => 2]);
+    eq([count($p['rows']), $p['page'], $p['per_page']], [2, 2, 2], 'paginasi');
+    eq(count(AuditService::list($o, ['per_page' => 100000])['rows']) <= 200, true, 'batas per halaman 200');
+    eq(in_array('sale_void', AuditService::actions($o), true), true, 'daftar jenis aksi');
+    throws(DomainError::class, fn() => AuditService::list($o, ['from' => 'kemarin']), 'tidak valid');
 });
 t('pembayaran bon dialokasikan ke faktur tertua; tidak boleh melebihi saldo', function () {
     [$o, $c] = fixtures();
@@ -1743,6 +2117,9 @@ t('Bon lewat jatuh tempo: kebijakan warn (awal) / block / pin; lunas = tidak dia
 
 $failed = 0;
 foreach ($tests as $name => $fn) {
+    if ((getenv('KASIRKU_ONLY') ?: '') !== '' && stripos($name, (string) getenv('KASIRKU_ONLY')) === false) {
+        continue; // jalankan sebagian tes: KASIRKU_ONLY=kata (hanya untuk pengembangan)
+    }
     try {
         $fn();
         echo "  OK    $name\n";
@@ -1751,5 +2128,6 @@ foreach ($tests as $name => $fn) {
         echo "  GAGAL $name\n        " . $e->getMessage() . "\n        @ " . basename($e->getFile()) . ':' . $e->getLine() . "\n";
     }
 }
-echo "\n" . (count($tests) - $failed) . '/' . count($tests) . " tes lulus\n";
+$ran = (getenv('KASIRKU_ONLY') ?: '') === '' ? count($tests) : count(array_filter(array_keys($tests), fn($n) => stripos($n, (string) getenv('KASIRKU_ONLY')) !== false));
+echo "\n" . ($ran - $failed) . '/' . $ran . " tes lulus\n";
 exit($failed ? 1 : 0);
