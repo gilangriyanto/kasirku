@@ -1204,6 +1204,90 @@ t('CSV ekspor: berisi semua produk (juga nonaktif), bisa diimpor ulang tanpa per
     eq(csvPreview($o, $comma->body, true)['valid'], 3, 'koma bisa diimpor');
 });
 
+// ---------- Kategori, satuan, pelanggan, supplier (Langkah 2B-3) ----------
+
+use Kasirku\MasterService;
+
+t('Kategori & satuan: CRUD, nama unik, hapus hanya bila tidak dipakai, nonaktif tak bisa dipilih produk baru', function () {
+    [$o, $c] = fixtures();
+    $cat = MasterService::createSimple($o, 'categories', ['name' => 'Kabel']);
+    throws(DomainError::class, fn() => MasterService::createSimple($o, 'categories', ['name' => 'kabel']), 'sudah dipakai');
+    throws(DomainError::class, fn() => MasterService::createSimple($o, 'categories', ['name' => ' ']), 'wajib');
+    throws(ForbiddenError::class, fn() => MasterService::createSimple($c, 'categories', ['name' => 'X']));
+    throws(ForbiddenError::class, fn() => MasterService::deleteSimple($c, 'categories', (int) $cat['id']));
+    $ren = MasterService::updateSimple($o, 'categories', (int) $cat['id'], ['name' => 'Kabel Listrik']);
+    eq($ren['name'], 'Kabel Listrik', 'rename');
+    $unit = MasterService::createSimple($o, 'units', ['name' => 'meter']);
+    $p = newProduct($o, ['category_id' => $cat['id'], 'unit_id' => $unit['id']]);
+    eq(MasterService::listSimple($c, 'categories', [])[0]['products'], 1, 'jumlah produk');
+    throws(DomainError::class, fn() => MasterService::deleteSimple($o, 'categories', (int) $cat['id']), 'Nonaktifkan');
+    throws(DomainError::class, fn() => MasterService::deleteSimple($o, 'units', (int) $unit['id']), 'Nonaktifkan');
+    MasterService::setActiveSimple($o, 'categories', (int) $cat['id'], false);
+    throws(DomainError::class, fn() => newProduct($o, ['category_id' => $cat['id'], 'code' => 'Z9']), 'Kategori');
+    eq(ProductService::get($o, (int) $p['id'])['category'], 'Kabel Listrik', 'produk lama tetap tampil kategorinya');
+    eq(count(MasterService::listSimple($c, 'categories', [])), 0, 'kasir hanya melihat yang aktif');
+    eq(count(MasterService::listSimple($o, 'categories', ['active' => 'all'])), 1, 'Pemilik melihat semua');
+    $free = MasterService::createSimple($o, 'categories', ['name' => 'Kosong']);
+    eq(MasterService::deleteSimple($o, 'categories', (int) $free['id'])['deleted'], true, 'yang kosong boleh dihapus');
+    eq(count(audits('categories_delete')), 1, 'penghapusan tercatat');
+});
+
+t('Pelanggan: CRUD, grup harga, validasi, saldo bon, hapus hanya tanpa transaksi, nonaktif tetap di riwayat', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $cu = MasterService::createParty($o, 'customers', ['name' => 'Pak Teknisi', 'phone' => '0812-3456-789', 'price_group' => 'teknisi']);
+    eq([$cu['price_group'], $cu['balance'], $cu['has_transactions']], ['teknisi', 0, false], 'awal');
+    eq(MasterService::createParty($o, 'customers', ['name' => 'Umum Baru'])['price_group'], 'umum', 'default grup umum');
+    throws(DomainError::class, fn() => MasterService::createParty($o, 'customers', ['name' => 'X', 'price_group' => 'vip']), 'Grup harga');
+    throws(DomainError::class, fn() => MasterService::createParty($o, 'customers', ['name' => 'X', 'phone' => 'abc']), 'telepon');
+    throws(DomainError::class, fn() => MasterService::createParty($o, 'customers', ['name' => '']), 'wajib');
+    throws(ForbiddenError::class, fn() => MasterService::createParty($c, 'customers', ['name' => 'Kasir Buat']), 'Pemilik');
+    throws(ForbiddenError::class, fn() => MasterService::updateParty($c, 'customers', 1, ['name' => 'x']));
+    throws(ForbiddenError::class, fn() => MasterService::setActiveParty($c, 'customers', 1, false));
+    // pengaturan Pemilik: kasir boleh menambah pelanggan baru (tetap tidak boleh ubah/nonaktifkan)
+    \Kasirku\SettingsService::update($o, ['cashier_add_customer' => true]);
+    $byCashier = MasterService::createParty($c, 'customers', ['name' => 'Dibuat Kasir']);
+    eq($byCashier['name'], 'Dibuat Kasir', 'kasir boleh menambah bila diizinkan');
+    throws(ForbiddenError::class, fn() => MasterService::updateParty($c, 'customers', (int) $byCashier['id'], ['name' => 'x']));
+    // saldo bon & riwayat
+    SaleService::checkout($c, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 2)]]);
+    $b = MasterService::getParty($o, 'customers', 1);
+    eq([$b['balance'], $b['has_transactions']], [50000, true], 'saldo bon dari faktur terbuka');
+    throws(DomainError::class, fn() => MasterService::deleteParty($o, 'customers', 1), 'riwayat harus tetap utuh');
+    MasterService::updateParty($o, 'customers', 1, ['name' => 'Budi Santoso', 'price_group' => 'kontraktor']);
+    eq(Db::one('SELECT name FROM customers WHERE id = 1')['name'], 'Budi Santoso', 'ubah nama');
+    $a = audits('customer_update');
+    eq(json_decode($a[0]['before_json'], true)['name'], 'Budi', 'audit sebelum');
+    MasterService::setActiveParty($o, 'customers', 1, false);
+    throws(DomainError::class, fn() => SaleService::checkout($c, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 1)]]), 'Pelanggan');
+    DebtService::payCustomer($c, 1, 10000, 'cash'); // bon lama tetap bisa dibayar
+    eq(MasterService::getParty($o, 'customers', 1)['balance'], 40000, 'bayar bon pelanggan nonaktif tetap jalan');
+    eq(count(MasterService::listParty($c, 'customers', [])['items']), 3, 'kasir tidak melihat yang nonaktif (4 pelanggan, 1 nonaktif)');
+    eq(MasterService::listParty($o, 'customers', ['active' => 'all'])['total'], 4, 'Pemilik melihat semua');
+    eq(MasterService::listParty($o, 'customers', ['group' => 'kontraktor', 'active' => 'all'])['total'], 1, 'filter grup');
+    eq(MasterService::listParty($o, 'customers', ['q' => 'santo', 'active' => 'all'])['items'][0]['name'], 'Budi Santoso', 'cari nama');
+    $free = MasterService::createParty($o, 'customers', ['name' => 'Salah Ketik']);
+    eq(MasterService::deleteParty($o, 'customers', (int) $free['id'])['deleted'], true, 'tanpa transaksi boleh dihapus');
+});
+
+t('Supplier: CRUD, saldo hutang, hapus hanya tanpa pembelian, hanya Pemilik', function () {
+    [$o, $c] = fixtures();
+    throws(ForbiddenError::class, fn() => MasterService::createParty($c, 'suppliers', ['name' => 'X']));
+    throws(ForbiddenError::class, fn() => MasterService::listParty($c, 'suppliers', []));
+    $s = MasterService::createParty($o, 'suppliers', ['name' => 'PT Terang', 'phone' => '021-5550000', 'address' => 'Jl. Mawar 1']);
+    eq(array_key_exists('price_group', $s), false, 'supplier tanpa grup harga');
+    PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'tempo', 'due_date' => '2027-01-15', 'items' => [['product_id' => 2, 'qty' => 10, 'unit_cost' => 18000]]]);
+    $x = MasterService::getParty($o, 'suppliers', 1);
+    eq([$x['balance'], $x['has_transactions']], [180000, true], 'hutang dari faktur tempo');
+    throws(DomainError::class, fn() => MasterService::deleteParty($o, 'suppliers', 1), 'nonaktifkan');
+    MasterService::setActiveParty($o, 'suppliers', 1, false);
+    throws(DomainError::class, fn() => PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'paid', 'items' => [['product_id' => 2, 'qty' => 1, 'unit_cost' => 1]]]), 'Supplier');
+    DebtService::paySupplier($o, 1, 80000);
+    eq(MasterService::getParty($o, 'suppliers', 1)['balance'], 100000, 'bayar hutang supplier nonaktif tetap jalan');
+    eq(MasterService::deleteParty($o, 'suppliers', (int) $s['id'])['deleted'], true, 'tanpa pembelian boleh dihapus');
+    eq(count(audits('supplier_delete')), 1, 'tercatat');
+});
+
 $failed = 0;
 foreach ($tests as $name => $fn) {
     try {

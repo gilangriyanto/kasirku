@@ -25,6 +25,7 @@ INSERT INTO settings (k, v) VALUES
   ('cashier_max_discount_pct', '0'),
   ('cashier_return', 'pin'),
   ('cashier_void', 'pin'),
+  ('cashier_add_customer', '0'),
   ('maintenance_at', '2000-01-01 00:00:00');
 
 CREATE TABLE users (

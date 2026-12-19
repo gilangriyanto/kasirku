@@ -14,6 +14,7 @@ use Kasirku\Permissions;
 use Kasirku\PurchaseService;
 use Kasirku\SaleService;
 use Kasirku\Maintenance;
+use Kasirku\MasterService;
 use Kasirku\PinRequiredError;
 use Kasirku\ProductCsv;
 use Kasirku\ProductService;
@@ -119,6 +120,29 @@ try {
         ['POST', '#^products/(\d+)$#', fn($u, $p, $b) => ProductService::update($u, (int) $p[0], $b)],
         ['POST', '#^products/(\d+)/active$#', fn($u, $p, $b) => ProductService::setActive($u, (int) $p[0], (bool) ($b['active'] ?? false))],
 
+        ['GET', '#^categories$#', fn($u, $p, $b, $q) => MasterService::listSimple($u, 'categories', $q)],
+        ['POST', '#^categories$#', fn($u, $p, $b) => MasterService::createSimple($u, 'categories', $b)],
+        ['POST', '#^categories/(\d+)$#', fn($u, $p, $b) => MasterService::updateSimple($u, 'categories', (int) $p[0], $b)],
+        ['POST', '#^categories/(\d+)/active$#', fn($u, $p, $b) => MasterService::setActiveSimple($u, 'categories', (int) $p[0], (bool) ($b['active'] ?? false))],
+        ['POST', '#^categories/(\d+)/delete$#', fn($u, $p) => MasterService::deleteSimple($u, 'categories', (int) $p[0])],
+        ['GET', '#^units$#', fn($u, $p, $b, $q) => MasterService::listSimple($u, 'units', $q)],
+        ['POST', '#^units$#', fn($u, $p, $b) => MasterService::createSimple($u, 'units', $b)],
+        ['POST', '#^units/(\d+)$#', fn($u, $p, $b) => MasterService::updateSimple($u, 'units', (int) $p[0], $b)],
+        ['POST', '#^units/(\d+)/active$#', fn($u, $p, $b) => MasterService::setActiveSimple($u, 'units', (int) $p[0], (bool) ($b['active'] ?? false))],
+        ['POST', '#^units/(\d+)/delete$#', fn($u, $p) => MasterService::deleteSimple($u, 'units', (int) $p[0])],
+
+        ['GET', '#^customers$#', fn($u, $p, $b, $q) => MasterService::listParty($u, 'customers', $q)],
+        ['POST', '#^customers$#', fn($u, $p, $b) => MasterService::createParty($u, 'customers', $b)],
+        ['GET', '#^customers/(\d+)$#', fn($u, $p) => MasterService::getParty($u, 'customers', (int) $p[0])],
+        ['POST', '#^customers/(\d+)$#', fn($u, $p, $b) => MasterService::updateParty($u, 'customers', (int) $p[0], $b)],
+        ['POST', '#^customers/(\d+)/active$#', fn($u, $p, $b) => MasterService::setActiveParty($u, 'customers', (int) $p[0], (bool) ($b['active'] ?? false))],
+        ['POST', '#^customers/(\d+)/delete$#', fn($u, $p) => MasterService::deleteParty($u, 'customers', (int) $p[0])],
+        ['GET', '#^suppliers$#', fn($u, $p, $b, $q) => MasterService::listParty($u, 'suppliers', $q)],
+        ['POST', '#^suppliers$#', fn($u, $p, $b) => MasterService::createParty($u, 'suppliers', $b)],
+        ['GET', '#^suppliers/(\d+)$#', fn($u, $p) => MasterService::getParty($u, 'suppliers', (int) $p[0])],
+        ['POST', '#^suppliers/(\d+)$#', fn($u, $p, $b) => MasterService::updateParty($u, 'suppliers', (int) $p[0], $b)],
+        ['POST', '#^suppliers/(\d+)/active$#', fn($u, $p, $b) => MasterService::setActiveParty($u, 'suppliers', (int) $p[0], (bool) ($b['active'] ?? false))],
+        ['POST', '#^suppliers/(\d+)/delete$#', fn($u, $p) => MasterService::deleteParty($u, 'suppliers', (int) $p[0])],
         ['GET', '#^shifts/active$#', fn($u) => ['shift' => ShiftService::activeFor($u['id'])]],
         ['POST', '#^shifts/open$#', fn($u, $p, $b) => ShiftService::open($u, $b['opening_cash'] ?? null)],
         ['POST', '#^shifts/close$#', fn($u, $p, $b) => ShiftService::close($u, $b['counted_cash'] ?? null)],

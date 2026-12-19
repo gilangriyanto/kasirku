@@ -52,3 +52,12 @@ Kunci pengaturan (diubah Pemilik lewat `POST settings`, tercatat sebelum/sesudah
 - PIN salah: maksimal 5 kali per 15 menit per kasir (jejaknya tetap tersimpan walau transaksi dibatalkan), lalu terkunci. Setiap PIN salah dan setiap pemakaian PIN berhasil tercatat di audit_log (kasir, Pemilik penyetuju, jenis tindakan, transaksi).
 - Diskon di atas batas selalu lewat PIN (tidak ada mode `free` untuk diskon).
 - PIN 6 angka = 1.000.000 kemungkinan; dengan batas 5 percobaan/15 menit per kasir, menebak praktis mustahil.
+
+## Data master (Langkah 2B)
+
+- **Satuan dasar produk terkunci** setelah produk punya riwayat stok (mengubahnya diam-diam akan membuat angka stok berarti lain). Konversi satuan jual (roll, dus) boleh diubah kapan saja: stok dan riwayat selalu dalam satuan dasar.
+- **Harga beli 0 diperbolehkan** (belum diketahui); harga jual wajib > 0. Laba produk dengan HPP 0 akan tampak besar di laporan sampai ada pembelian.
+- **Grup harga pelanggan** (umum / teknisi / kontraktor) baru DISIMPAN; belum mengubah harga di kasir. **USULAN, perlu keputusan:** harga per grup per produk (kolom tambahan) atau diskon persen per grup?
+- **Kasir menambah pelanggan**: pengaturan `cashier_add_customer` (awal: mati). Mengubah/menonaktifkan pelanggan tetap hanya Pemilik.
+- Kategori/satuan/pelanggan/supplier yang sudah punya data terkait tidak bisa dihapus, hanya dinonaktifkan; yang kosong boleh dihapus (tercatat di audit).
+- Pembelian dalam satuan jual (mis. beli per dus) belum didukung; pembelian tetap dalam satuan dasar.

@@ -7,7 +7,7 @@ namespace Kasirku;
 final class SettingsService
 {
     private const TEXT = ['store_name' => 100, 'address' => 255, 'phone' => 40, 'footer' => 255, 'logo' => 300000];
-    private const BOOL = ['show_logo', 'tax_enabled', 'require_shift'];
+    private const BOOL = ['show_logo', 'tax_enabled', 'require_shift', 'cashier_add_customer'];
     private const MODE = ['cashier_return', 'cashier_void'];
 
     public static function update(array $actor, array $in): array
