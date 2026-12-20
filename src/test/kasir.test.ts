@@ -115,6 +115,7 @@ describe("penjaga rute per role", () => {
   it("beranda dan halaman tersambung", () => {
     expect(homeFor("cashier")).toBe("/kasir");
     expect(isConnected("/kasir")).toBe(true);
-    expect(isConnected("/produk")).toBe(false);
+    expect(isConnected("/produk")).toBe(true);
+    expect(isConnected("/dashboard")).toBe(false);
   });
 });

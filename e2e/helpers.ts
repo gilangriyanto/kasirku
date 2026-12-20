@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- jawaban API dipakai longgar di tes */
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { expect, request as pwRequest, type Locator, type Page } from "@playwright/test";
