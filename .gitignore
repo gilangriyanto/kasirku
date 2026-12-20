@@ -48,3 +48,8 @@ backend/api/config.local.php
 # Cadangan database (berisi data toko; jangan pernah di-commit)
 kasirku-backups/
 backend/kasirku-backups/
+
+# Playwright
+e2e/.tmp/
+test-results/
+playwright-report/

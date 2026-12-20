@@ -9,6 +9,9 @@
 - [x] Login tanpa akun demo, ganti password wajib, sesi habis kembali ke login (keranjang disimpan per user di localStorage, termasuk kunci idempotensi), logout, penjaga rute per role, menu mengikuti role, tanpa data seed sembako / "Gilang" / "Cilacap" (nama toko dari profil toko), banner "Database perlu diperbarui" / pemeliharaan / koneksi terputus, halaman "Pembaruan Database" (Pemilik).
 - [x] Layar Kasir tersambung API: cari/scan, qty desimal hanya produk yang mengizinkan, satuan jual, harga & total dari server (`sales/quote`), pelanggan, peringatan bon, PIN Pemilik (batas bon & diskon), wajib shift, tahan/lanjutkan dengan peringatan, bayar Tunai/QRIS/Transfer/Bon, tombol bayar nonaktif saat proses, struk dari data server.
 - [x] Backend: migrasi 006 (`sales.payment_ref`, pengaturan `require_transfer_ref`), `system/status` memuat `store_name`, `sales/{id}` memuat `customer_name`.
+- [x] Penutup 3A (permintaan pemilik): tes e2e Playwright (18 tes, backend + database `kasirku_e2e_test` asli, `npm run test:e2e`), foto layar di `docs/screenshots/`, data contoh `backend/tools/seed-dev.php` (menolak database non-lokal / bukan `_dev`/`_test`, dites), font Inter dibundel (tanpa Google Fonts), README "Mencoba di laptop".
+- Bug yang ditemukan e2e dan diperbaiki: akun dengan password sementara tetap di halaman login setelah masuk (kini diarahkan ke layar ganti password); pilihan satuan jual terpotong di keranjang; angka rupiah terpecah di struk 58mm.
+- Dikonfirmasi pemilik: tafsiran "Coba lagi" dengan Idempotency-Key sama benar; `require_transfer_ref` disetujui.
 - **Asumsi (butir pesan terpotong "Kalau koneksi...")**: koneksi putus/timeout saat bayar = hasil tidak pasti; tombol berubah menjadi "Coba lagi" dengan Idempotency-Key SAMA, sehingga transaksi tidak tercatat ganda. Mohon dikoreksi bila maksud Anda lain.
 - **Belum tersambung** (Langkah 3B dst.): semua halaman selain Kasir/Shift/Login/Pembaruan.
 
@@ -25,7 +28,10 @@
 | `npm run build` | exit 0 (keluaran masih SSR/worker; SPA statis = Langkah 4) |
 | Proxy Vite -> PHP | login lewat `localhost:5199/api` berhasil, cookie sesi terbit, `/api/auth/me` 200, `/login` 200 |
 
-**Belum terbukti**: interaksi layar Kasir di browser sungguhan (tidak ada browser otomatis di lingkungan ini), MySQL 5.7 / MariaDB 10.3, hosting cPanel sungguhan.## Keputusan pemilik setelah B2+C (selesai, ter-push)
+| `npm run test:e2e` (Playwright, Chromium) | **18/18**: UJI-TOKO 1, 1b, 2, 3, 5 (dua kali tekan, koneksi putus setelah server mencatat, API gagal sebelum sampai server), 9 (PIN, halaman Pemilik lewat URL, API Pemilik langsung = 403), sesi habis di tengah transaksi, refresh dengan keranjang, login/ganti password/logout, 2 skrip foto layar |
+| Tes backend setelah seed-dev | **90/90** di PHP 8.6.1 dan 8.1.31 |
+
+**Belum terbukti**: tampilan di browser selain Chromium, perangkat sentuh/printer termal sungguhan, MySQL 5.7 / MariaDB 10.3, hosting cPanel sungguhan.## Keputusan pemilik setelah B2+C (selesai, ter-push)
 
 - [x] Migrasi dari web (opsi A + D): `SystemService`, `DbBackup` (cadangan PHP murni, terverifikasi, bisa dipulihkan - dites memulihkan ke DB lain dan membandingkan `CHECKSUM TABLE` semua tabel), `SchemaGuard` (database tertinggal / pemeliharaan = tulis ditolak 503), reauth password, `tools/backup.php`, `migrate.php` dengan cadangan otomatis, `tools/sync-schema.php` + blok `schema_migrations` di `schema.sql`. Migrasi 005.
 - [x] Tahanan kedaluwarsa 7 hari (pengaturan). [x] Ringkasan shift kasir (tanpa uang diharapkan) + blind count dites. [x] `POST sales/quote`.

@@ -39,9 +39,9 @@ export function Receipt({ sale, settings }: { sale: SaleResult; settings: StoreS
               {i.sold_unit && i.sold_unit_qty
                 ? `${qtyText(i.sold_unit_qty)} ${i.sold_unit} (${qtyText(i.qty)} ${i.unit_name ?? ""})`
                 : `${qtyText(i.qty)}${i.unit_name ? " " + i.unit_name : ""}`}{" "}
-              × {rupiah(i.unit_price)}
+              <span className="nowrap">× {rupiah(i.unit_price)}</span>
             </span>
-            <span>{rupiah(i.line_total)}</span>
+            <span className="nowrap">{rupiah(i.line_total)}</span>
           </div>
           {i.price_source === "tier" && <p>Harga grosir</p>}
           {i.price_source === "group" && i.list_price != null && (

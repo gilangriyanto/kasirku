@@ -3,28 +3,76 @@
 Sistem kasir web untuk toko listrik. Frontend React (folder `src`), backend PHP + MySQL (folder `backend`).
 Panduan pengembangan dan aturan proyek ada di `AGENTS.md`; progres di `docs/PROGRESS.md`.
 
-## Menjalankan di komputer (Windows, PowerShell)
+## Mencoba di laptop
 
-Yang dibutuhkan: Node.js + npm, XAMPP (MySQL dan PHP di `C:\xampp`).
+Semua perintah di PowerShell, dijalankan dari folder proyek (`kasirku-toko-margo`).
+Yang dibutuhkan: Node.js + npm, dan XAMPP di `C:\xampp` (membawa PHP dan MySQL).
 
-1. **Nyalakan MySQL** lewat XAMPP Control Panel (tombol Start di baris MySQL).
-2. **Pasang paket**: `npm install`
-3. **Buat database dev** (sekali saja):
+**1. Nyalakan MySQL.** Buka XAMPP Control Panel, tekan **Start** pada baris MySQL sampai hijau.
+Supaya perintah `php` dan `mysql` dikenali PowerShell, jalankan sekali di setiap jendela PowerShell baru:
 
-   ```powershell
-   mysql -u root -e "CREATE DATABASE IF NOT EXISTS kasirku_dev CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-   Get-Content backend\database\schema.sql -Raw -Encoding utf8 | mysql -u root kasirku_dev
-   php backend\tools\make-owner.php "Pemilik" pemilik "SandiSementara1" | mysql -u root kasirku_dev
-   ```
+```powershell
+$env:Path += ";C:\xampp\php;C:\xampp\mysql\bin"
+```
 
-   Password hanya sementara: aplikasi akan memintanya diganti saat login pertama.
-4. **Konfigurasi backend** (sekali saja): salin `backend\api\config.example.php` menjadi `backend\api\config.php`,
-   lalu ubah bagian `db`: `host` = `127.0.0.1`, `name` = `kasirku_dev`, `user` = `root`, `pass` = kosong (`''`).
-   File `config.php` tidak pernah masuk Git.
-5. **Jalankan backend** (jendela PowerShell pertama): `npm run dev:api` (alamat `http://127.0.0.1:8088`).
-6. **Jalankan frontend** (jendela PowerShell kedua): `npm run dev`, lalu buka alamat yang tampil (biasanya `http://localhost:8080`
-   atau `http://localhost:5173`). Panggilan `/api` otomatis diteruskan ke backend.
-7. Login dengan username `pemilik` dan password sementara di atas. Buka shift, lalu coba berjualan.
+**2. Pasang paket** (sekali saja, atau setelah `git pull` bila package.json berubah):
+
+```powershell
+npm install
+```
+
+**3. Buat database pengembangan** (sekali saja). Namanya wajib berakhiran `_dev`:
+
+```powershell
+mysql -u root -e "CREATE DATABASE IF NOT EXISTS kasirku_dev CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+```
+
+**4. Isi konfigurasi backend** (sekali saja):
+
+```powershell
+Copy-Item backend\api\config.example.php backend\api\config.php
+notepad backend\api\config.php
+```
+
+Di Notepad ubah bagian `db` menjadi: `'host' => '127.0.0.1'`, `'name' => 'kasirku_dev'`, `'user' => 'root'`, `'pass' => ''`
+(kosong, bawaan XAMPP). Simpan. File `config.php` tidak pernah ikut Git.
+
+**5. Isi data contoh** (kabel per meter dan roll, paku per kg, MCB, lampu, stop kontak, pipa dengan harga grosir bertingkat,
+5 pelanggan termasuk kontraktor dengan batas bon, 1 supplier, akun Pemilik dan Kasir):
+
+```powershell
+php backend\tools\seed-dev.php --reset
+```
+
+`--reset` membuat ulang seluruh tabel dari `schema.sql`, jadi aman diulang kapan saja untuk kembali ke data awal.
+Skrip ini menolak jalan bila database bukan di komputer ini atau namanya tidak berakhiran `_dev` / `_test`, dan folder
+`backend/tools` tidak ikut diunggah ke hosting.
+
+**6. Jalankan backend** (jendela PowerShell pertama, biarkan terbuka):
+
+```powershell
+npm run dev:api
+```
+
+**7. Jalankan tampilan** (jendela PowerShell kedua, biarkan terbuka):
+
+```powershell
+npm run dev
+```
+
+Buka alamat yang tampil di terminal (biasanya `http://localhost:8080`). Panggilan `/api` otomatis diteruskan ke backend.
+
+**8. Login.** Akun data contoh (hanya untuk laptop):
+
+| Peran | Username | Password | Catatan |
+|---|---|---|---|
+| Pemilik | `pemilik` | `Pemilik-Dev1` | PIN Pemilik `482915` (untuk menyetujui diskon/bon di atas batas) |
+| Kasir | `kasir` | `Kasir-Dev1` | batas diskon kasir 5% |
+
+Setelah login, **buka shift** (isi modal laci, mis. 100000), lalu coba berjualan: cari "kabel", isi jumlah `2,5`; pilih
+satuan "roll"; pelanggan "Pak Budi (Teknisi)" mendapat diskon grup 10%; diskon di atas 5% akan meminta PIN Pemilik.
+
+Menyetel ulang data contoh: hentikan tidak perlu, cukup jalankan lagi `php backend\tools\seed-dev.php --reset`.
 
 Catatan:
 
@@ -33,16 +81,24 @@ Catatan:
 - Halaman yang belum tersambung ke API menampilkan "belum tersambung". Untuk melihat tampilan demo lama:
   `$env:VITE_DEMO_PAGES = "1"; npm run dev` (data demo hanya di browser, bukan untuk produksi).
 - Migrasi database setelah `git pull`: `php backend\tools\migrate.php` (lihat `docs/MIGRASI.md`).
+- Font Inter sudah menyatu di aplikasi (tidak memuat dari internet).
 
 ## Pemeriksaan sebelum commit
 
 ```powershell
-npm test          # tes frontend
+npm test                    # tes unit frontend
 npm run lint
 npm run build
+npm run test:e2e            # tes browser sungguhan (Playwright) terhadap backend + database kasirku_e2e_test
 php backend\tests\run.php   # tes backend (khusus database berakhiran _test, lihat backend/README.md)
 ```
 
+Pertama kali menjalankan e2e: `npx playwright install chromium` (browser diunduh Playwright sendiri). Tes e2e membuat ulang
+database `kasirku_e2e_test` di MySQL lokal setiap tes dan menjalankan server PHP (port 8188) dan Vite (port 5188) sendiri;
+tidak perlu menyalakan `npm run dev` / `dev:api`. Foto layar tersimpan di `docs/screenshots/` (diperbarui oleh
+`e2e/screenshots.e2e.ts`).
+
 ## Deploy
 
-Hosting cPanel (PHP + MySQL saja): lihat `backend/README.md` dan `docs/MIGRASI.md`.
+Hosting cPanel (PHP + MySQL saja): lihat `backend/README.md` dan `docs/MIGRASI.md`. Jangan unggah `backend/tools`, `backend/tests`,
+`backend/database`, `e2e`, maupun `node_modules`.

@@ -2409,6 +2409,29 @@ t('Nomor referensi pembayaran: wajib untuk transfer (pengaturan), opsional untuk
     eq(SystemService::status()['store_name'], 'Nama Toko', 'nama toko ikut di status publik (layar login)');
 });
 $failed = 0;
+t('seed-dev.php menolak database non-lokal atau bernama bukan _dev/_test (tanpa menyentuh apa pun)', function () {
+    // Hanya memakai nama database yang tidak ada, tanpa --reset: kalau pengaman rusak, skrip gagal terhubung, bukan menghapus data.
+    $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'kasirku-seed-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    $cfg = $dir . DIRECTORY_SEPARATOR . 'c.php';
+    foreach ([
+        ['db.hosting-orang.example', 'kasirku_tidak_ada_test'],
+        ['10.0.0.5', 'kasirku_tidak_ada_dev'],
+        ['127.0.0.1', 'kasirku_tidak_ada'],
+        ['localhost', 'cpanel_kasirku_tidak_ada_prod'],
+    ] as [$h, $n]) {
+        file_put_contents($cfg, "<?php return ['db'=>['host'=>'$h','port'=>3306,'name'=>'$n','user'=>'root','pass'=>''],'debug'=>false];");
+        $cmd = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/tools/seed-dev.php') . ' 2>&1';
+        $p = proc_open($cmd, [1 => ['pipe', 'w']], $pipes, null, ['KASIRKU_CONFIG' => $cfg] + getenv());
+        $out = stream_get_contents($pipes[1]);
+        $code = proc_close($p);
+        eq($code, 1, "ditolak untuk $h/$n");
+        eq(str_contains($out, 'DITOLAK'), true, "pesan penolakan untuk $h/$n: $out");
+    }
+    @unlink($cfg);
+    @rmdir($dir);
+});
+
 foreach ($tests as $name => $fn) {
     if ((getenv('KASIRKU_ONLY') ?: '') !== '' && stripos($name, (string) getenv('KASIRKU_ONLY')) === false) {
         continue; // jalankan sebagian tes: KASIRKU_ONLY=kata (hanya untuk pengembangan)

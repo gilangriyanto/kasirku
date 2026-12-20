@@ -31,10 +31,9 @@ export function Login() {
     try {
       const u = await login(username.trim(), password);
       toast.success("Selamat datang, " + u.name + "!");
-      if (!u.must_change_password) {
-        const back = takeReturnPath();
-        navigate({ to: back && canOpen(u.role, back) ? back : homeFor(u.role) });
-      }
+      // Akun dengan password sementara tetap diarahkan ke Kasir: gerbang di shell menampilkan layar ganti password dulu.
+      const back = takeReturnPath();
+      navigate({ to: back && canOpen(u.role, back) ? back : homeFor(u.role) });
     } catch (err) {
       setError(errorMessage(err));
       setPassword("");
