@@ -17,6 +17,8 @@ export const CONNECTED_PAGES = [
   "/pelanggan",
   "/supplier",
   "/kas",
+  "/",
+  "/laporan",
 ];
 
 export function canOpen(role: Role, path: string): boolean {
