@@ -11,12 +11,15 @@ Commit per halaman: Riwayat `3eef679` (endpoint baca `3b48eef`), Produk `1e8bfe1
 - Aturan baru di AGENTS.md: sebelum SETIAP push jalankan tsc, npm test, lint 0 error, build, dan e2e PENUH.
 - Jujur: commit `3eef679` sempat ter-push dengan 3 error lint di `e2e/helpers.ts` (diperbaiki di `1e8bfe1`).
 
+### Koreksi setelah persetujuan 3B
+
+- Catatan "grup harga belum memengaruhi harga" di laporan 3B SALAH (basi): diskon grup sudah diterapkan sejak B2 di `sales/quote` dan checkout. Dibuktikan ulang: tes backend "Diskon grup" (2 tes, termasuk quote = checkout) dan e2e `diskon-grup.e2e.ts`.
+- Dialog opname: tombol "Muat ulang" dan muat ulang otomatis sebelum finalisasi (ringkasan produk yang berubah di dialog konfirmasi).
+
 ### Yang belum terbukti (3B)
 
 - Semua tes e2e memakai MariaDB 10.11 + PHP 8.6 di laptop; belum di MySQL 5.7/hosting sungguhan.
 - Cetak label barcode dan struk ke printer fisik belum dicoba (hanya tampilan di layar).
-- Grup harga pelanggan belum memengaruhi harga jual (menunggu keputusan pemilik).
-- Dialog opname memuat data saat dibuka; penjualan yang terjadi sesudahnya baru tampil di kolom "Sekarang" setelah dibuka ulang (hasil finalisasi tetap benar karena dihitung server).
 ## Langkah 3A - fondasi frontend + layar Kasir (menunggu konfirmasi untuk Langkah 3B)
 
 - [x] Vite dev server dengan proxy `/api` ke backend PHP (`npm run dev:api` port 8088; `KASIRKU_API_TARGET` untuk Apache XAMPP). Cara menjalankan di `README.md`. Dibuktikan: login lewat proxy Vite ke PHP mengembalikan cookie sesi; `/login` mengembalikan 200.

@@ -91,17 +91,19 @@ test("UJI-TOKO 12: opname dengan penjualan saat menghitung, stok akhir = stok se
   await dlg.getByLabel("Cari produk dalam opname").fill("MCB-1P-10");
   const row = dlg.locator("tbody tr").first();
   await row.getByRole("textbox", { name: /^Fisik/ }).fill(String(snapshot - 2));
+  await expect(row).toContainText(String(snapshot)); // data lama sebelum dimuat ulang
+  await dlg.getByRole("button", { name: "Muat ulang" }).click();
+  await expect(row.locator("td").nth(2)).toContainText(String(snapshot - 3));
+  await expect(row.getByRole("textbox", { name: /^Fisik/ })).toHaveValue(String(snapshot - 2)); // isian tidak hilang
   await shot(page, "19-stok-opname.png");
   await dlg.getByRole("button", { name: "Simpan Draft" }).click();
   await expect(page.getByText("Draft opname disimpan.")).toBeVisible();
   expect(sql("SELECT status FROM stock_counts ORDER BY id DESC LIMIT 1")).toBe("draft");
   expect(Number(stockOf("MCB-1P-10"))).toBe(snapshot - 3); // draft tidak mengubah stok
 
-  await dlg.getByRole("button", { name: "Finalisasi" }).click();
-  await page
-    .getByRole("button", { name: /^(Ya|Finalisasi|Lanjut|Konfirmasi)/ })
-    .last()
-    .click();
+  await dlg.getByRole("button", { name: "Finalisasi", exact: true }).click();
+  await expect(page.getByText("1 produk berubah stoknya")).toBeVisible();
+  await page.getByRole("button", { name: "Ya, Finalisasi" }).click();
   await expect(dlg).toBeHidden();
   expect(sql("SELECT status FROM stock_counts ORDER BY id DESC LIMIT 1")).toBe("final");
   expect(Number(stockOf("MCB-1P-10"))).toBe(snapshot - 3 - 2);

@@ -378,6 +378,11 @@ function CountDialog({
   const [filter, setFilter] = useState("");
   const [local, setLocal] = useState("");
   const d = detail.data;
+  const [reloading, setReloading] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const moved = (d?.rows ?? []).filter(
+    (r) => Number(r.current_qty) !== Number(r.snapshot_qty),
+  ).length;
   const final = d?.status === "final";
   const valueOf = (r: CountDetail["rows"][number]) => phys[r.product_id] ?? qtyText(r.physical_qty);
   const noteOf = (r: CountDetail["rows"][number]) => notes[r.product_id] ?? r.note ?? "";
@@ -527,18 +532,61 @@ function CountDialog({
         </Button>
         {d && !final && (
           <>
+            <Button
+              variant="outline"
+              disabled={w.busy || reloading}
+              onClick={async () => {
+                setReloading(true);
+                await detail.refetch();
+                setReloading(false);
+                toast.success("Data stok sekarang dimuat ulang.");
+              }}
+            >
+              Muat ulang
+            </Button>
             <Button variant="outline" disabled={w.busy} onClick={() => void save(false)}>
               Simpan Draft
             </Button>
-            <Confirm
-              title="Finalisasi opname? Stok akan disesuaikan dan tidak bisa dibatalkan."
-              onConfirm={() => void save(true)}
+            <Button
+              disabled={w.busy || reloading}
+              onClick={async () => {
+                setReloading(true);
+                await detail.refetch();
+                setReloading(false);
+                setConfirming(true);
+              }}
             >
-              <Button disabled={w.busy}>Finalisasi</Button>
-            </Confirm>
+              {reloading ? "Memuat…" : "Finalisasi"}
+            </Button>
           </>
         )}
       </div>
+      <Modal
+        title="Finalisasi opname?"
+        description="Stok akan disesuaikan dan tidak bisa dibatalkan."
+        open={confirming}
+        onClose={() => setConfirming(false)}
+      >
+        <p>
+          {moved > 0
+            ? `${moved} produk berubah stoknya sejak opname dimulai (ada transaksi). Itu aman: stok baru = stok sekarang + selisih hitungan Anda.`
+            : "Tidak ada produk yang berubah stoknya sejak opname dimulai."}
+        </p>
+        <div className="modal-actions">
+          <Button variant="outline" onClick={() => setConfirming(false)}>
+            Batal
+          </Button>
+          <Button
+            disabled={w.busy}
+            onClick={async () => {
+              setConfirming(false);
+              await save(true);
+            }}
+          >
+            Ya, Finalisasi
+          </Button>
+        </div>
+      </Modal>
     </Modal>
   );
 }

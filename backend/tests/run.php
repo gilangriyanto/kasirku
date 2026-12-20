@@ -2045,6 +2045,20 @@ t('Diskon grup: persen per grup (pengaturan Pemilik), harga terendah antara grup
     eq(Db::one('SELECT unit_price FROM sale_items WHERE id = ?', [$s['items'][0]['id']])['unit_price'], $old, 'ubah pengaturan tidak mengubah struk lama');
 });
 
+t('Diskon grup: sales/quote menampilkan harga dan potongan yang sama dengan checkout', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    Db::run('UPDATE products SET stock = 1000 WHERE id = 1');
+    $teknisi = (int) MasterService::createParty($o, 'customers', ['name' => 'Pak Teknisi', 'price_group' => 'teknisi'])['id'];
+    \Kasirku\SettingsService::update($o, ['group_discount_teknisi' => '10']);
+    $in = ['method' => 'cash', 'customer_id' => $teknisi, 'items' => [item(2, 2)]];
+    $q = SaleService::quote($c, $in);
+    $it = $q['items'][0];
+    eq([$it['unit_price'], $it['list_price'], $it['price_source'], $it['group_discount']], [22500, 25000, 'group', 5000], 'quote: harga grup');
+    eq([$q['total'], $q['group_discount_total'], $q['needs_pin']], [45000, 5000, []], 'quote: total, potongan grup, tanpa PIN');
+    $s = SaleService::checkout($c, $in + ['received' => 50000]);
+    eq([$s['total'], $s['items'][0]['unit_price']], [$q['total'], $it['unit_price']], 'checkout = quote');
+});
 t('Batas bon: kasir butuh PIN untuk melewati, Pemilik tercatat, hanya Pemilik yang mengatur, tidak lolos dua penjualan bersamaan', function () {
     [$o, $c] = fixtures();
     withShifts($o, $c);
