@@ -2,8 +2,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { rupiah } from "@/lib/format";
-import { Button, Field, Modal } from "./ui";
-import { FormError, useWrite } from "./ops/kit";
+import { Button, Field, Input, Modal, Select } from "./ui";
+import { FormError, PinField, toMoney, useWrite } from "./ops/kit";
 
 type Preview = {
   total_rows: number;
@@ -176,6 +176,131 @@ export function OpeningImportDialog({
           {commit.busy ? "Menyimpan…" : preview ? `Simpan ${preview.valid} baris` : "Simpan"}
         </Button>
       </div>
+    </Modal>
+  );
+}
+
+export type OpeningInvoice = {
+  id: number;
+  document: string;
+  total: number;
+  due_date: string | null;
+};
+
+/** Koreksi saldo awal (ubah nominal/jatuh tempo atau batalkan). Hanya Pemilik, wajib alasan dan PIN. */
+export function CorrectOpeningDialog({
+  supplier,
+  invoice,
+  onClose,
+  onDone,
+}: {
+  supplier: boolean;
+  invoice: OpeningInvoice;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [action, setAction] = useState("update");
+  const [amount, setAmount] = useState(String(invoice.total));
+  const [due, setDue] = useState(invoice.due_date ? invoice.due_date.slice(0, 10) : "");
+  const [reason, setReason] = useState("");
+  const [pin, setPin] = useState("");
+  const [local, setLocal] = useState("");
+  const w = useWrite();
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocal("");
+    const body: {
+      action: string;
+      reason: string;
+      pin: string;
+      amount?: number;
+      due_date?: string;
+    } = {
+      action,
+      reason: reason.trim(),
+      pin,
+    };
+    if (action === "update") {
+      const n = toMoney(amount);
+      if (n === null || n <= 0)
+        return setLocal("Isi nominal dengan angka lebih dari 0, contoh 250000.");
+      body.amount = n;
+      body.due_date = due;
+    }
+    if (!reason.trim()) return setLocal("Isi alasan koreksi, supaya tercatat di riwayat.");
+    if (pin.length !== 6) return setLocal("Isi PIN Pemilik 6 angka.");
+    const r = await w.run(
+      `openings/${supplier ? "suppliers" : "customers"}/${invoice.id}/correct`,
+      body,
+    );
+    if (r) {
+      toast.success(action === "cancel" ? "Saldo awal dibatalkan." : "Saldo awal diperbarui.");
+      onDone();
+      onClose();
+    }
+  };
+
+  return (
+    <Modal
+      title={`Koreksi saldo awal ${invoice.document}`}
+      description="Hanya bisa selama belum ada pembayaran untuk faktur ini."
+      open
+      onClose={() => !w.busy && onClose()}
+    >
+      <form onSubmit={(e) => void submit(e)}>
+        <p className="field-hint">
+          Saldo sekarang {rupiah(invoice.total)}. Koreksi tidak mengubah kas dan stok, dan tercatat
+          di Audit Log.
+        </p>
+        <Select
+          label="Tindakan"
+          value={action}
+          onChange={setAction}
+          options={[
+            { value: "update", label: "Ubah nominal / jatuh tempo" },
+            { value: "cancel", label: "Batalkan saldo awal ini" },
+          ]}
+        />
+        {action === "update" && (
+          <>
+            <Field label="Nominal baru (Rp)">
+              <Input
+                aria-label="Nominal baru"
+                inputMode="numeric"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+              />
+            </Field>
+            <Field label="Jatuh tempo baru">
+              <Input
+                aria-label="Jatuh tempo baru"
+                type="date"
+                value={due}
+                onChange={(e) => setDue(e.target.value)}
+              />
+            </Field>
+          </>
+        )}
+        <Field label="Alasan koreksi">
+          <Input
+            aria-label="Alasan koreksi"
+            maxLength={200}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </Field>
+        <PinField value={pin} onChange={setPin} />
+        <FormError message={local || w.error} uncertain={w.uncertain} />
+        <div className="modal-actions">
+          <Button variant="outline" type="button" disabled={w.busy} onClick={onClose}>
+            Batal
+          </Button>
+          <Button type="submit" disabled={w.busy}>
+            {w.busy ? "Menyimpan…" : action === "cancel" ? "Batalkan saldo awal" : "Simpan koreksi"}
+          </Button>
+        </div>
+      </form>
     </Modal>
   );
 }

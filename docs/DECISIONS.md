@@ -137,3 +137,8 @@ Diukur dengan `backend/tests/perf.php`: 50.000 faktur setahun (~150.000 item, 4.
 - Saldo awal bon/hutang masuk sebagai faktur terbuka bertanda `is_opening` (nomor `SAB-`/`SAH-`), keputusan pemilik: dibayar dengan alokasi normal dan tidak memengaruhi laporan penjualan/laba atau kas. Tempo bawaan bila kosong = pengaturan `bon_due_days`. Impor kedua untuk orang yang sama ditolak (mencegah saldo ganda).
 - Tombol cadangan web memakai batas 25 detik (atau `max_execution_time` - 5 bila lebih kecil, minimal 3 detik); lewat itu ditolak dengan arahan memakai cadangan cron. Ini batas teknis, bukan aturan bisnis.
 - Restore data besar disarankan lewat `restore.php`, bukan phpMyAdmin (lihat PROGRESS).
+
+## Koreksi saldo awal (Desember 2026, keputusan pemilik)
+- Saldo awal (bon pelanggan / hutang supplier) boleh diubah nominal dan jatuh temponya, atau dibatalkan, HANYA oleh Pemilik dan HANYA selama belum ada pembayaran yang dialokasikan ke faktur itu (dan belum ada retur). Sudah ada pembayaran = ditolak dengan pesan jelas.
+- Wajib alasan dan PIN Pemilik (PIN tetap diminta walau yang melakukan Pemilik sendiri). Tercatat di audit log (opening_update / opening_cancel) dengan nilai sebelum/sesudah.
+- Batal: faktur bon menjadi oid, faktur hutang ditutup lewat eturned_total = total; tidak ada gerakan kas atau stok. Setelah dibatalkan, impor ulang CSV untuk orang itu diperbolehkan lagi.

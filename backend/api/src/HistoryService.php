@@ -248,6 +248,7 @@ final class HistoryService
             'open' => $credit ? max(0, $total - (int) $r['returned_total'] - (int) $r['paid_total']) : 0,
             'pay_status' => self::payStatus($total, (int) $r['returned_total'], (int) $r['paid_total'], $r['due_date'], $credit),
             'note' => $r['note'], 'user_name' => $r['user_name'] ?? null, 'item_count' => (int) ($r['item_count'] ?? 0),
+            'is_opening' => (int) ($r['is_opening'] ?? 0) === 1,
         ];
     }
 
@@ -553,7 +554,7 @@ final class HistoryService
         $c = MasterService::getParty($actor, 'customers', $id);
         $today = Clock::today();
         $rows = Db::all(
-            "SELECT id, invoice_no, sold_at, due_date, total, returned_total, paid_total, status FROM sales
+            "SELECT id, invoice_no, sold_at, due_date, total, returned_total, paid_total, status, is_opening FROM sales
              WHERE customer_id = ? AND method = 'bon' AND status = 'completed' ORDER BY sold_at DESC, id DESC LIMIT 200",
             [$id]
         );
@@ -561,7 +562,7 @@ final class HistoryService
             $open = max(0, (int) $r['total'] - (int) $r['returned_total'] - (int) $r['paid_total']);
             return [
                 'id' => (int) $r['id'], 'invoice_no' => $r['invoice_no'], 'sold_at' => $r['sold_at'], 'due_date' => $r['due_date'],
-                'total' => (int) $r['total'], 'returned_total' => (int) $r['returned_total'], 'paid_total' => (int) $r['paid_total'], 'open' => $open,
+                'total' => (int) $r['total'], 'returned_total' => (int) $r['returned_total'], 'paid_total' => (int) $r['paid_total'], 'open' => $open, 'is_opening' => (int) $r['is_opening'] === 1,
                 'pay_status' => self::payStatus((int) $r['total'], (int) $r['returned_total'], (int) $r['paid_total'], $r['due_date'], true),
             ];
         }, $rows);

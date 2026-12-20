@@ -65,6 +65,24 @@ final class Approval
             throw new PinRequiredError('Tindakan ' . $label . ' memerlukan PIN Pemilik. ' . ($why ? $why . ' ' : '') . 'Minta Pemilik memasukkan PIN-nya.', 'pin_required');
         }
 
+        return self::verifyPin($actor, $pin, $action, $entity, $entityId, $detail, null);
+    }
+
+    /** Tindakan sensitif yang WAJIB PIN meskipun pelakunya Pemilik (mis. koreksi saldo awal). Hanya PIN milik Pemilik itu sendiri. */
+    public static function confirmOwner(array $actor, ?string $pin, string $action, string $entity, int|string $entityId, array $detail = []): void
+    {
+        if (($actor['role'] ?? '') !== 'owner') {
+            throw new ForbiddenError('Hanya Pemilik yang dapat melakukan tindakan ini.');
+        }
+        $pin = $pin === null ? '' : trim($pin);
+        if ($pin === '') {
+            throw new PinRequiredError('Tindakan ini memerlukan PIN Pemilik. Masukkan PIN Anda.', 'pin_required');
+        }
+        self::verifyPin($actor, $pin, $action, $entity, $entityId, $detail, (int) $actor['id']);
+    }
+
+    private static function verifyPin(array $actor, string $pin, string $action, string $entity, int|string $entityId, array $detail, ?int $onlyOwnerId): array
+    {
         $user = 'pin:' . (int) $actor['id'];
         $side = Db::side();
         $since = Clock::now()->modify('-' . self::WINDOW_SECONDS . ' seconds')->format('Y-m-d H:i:s');
@@ -75,7 +93,7 @@ final class Approval
         }
 
         $approver = null;
-        foreach (Db::all("SELECT id, name, pin_hash FROM users WHERE role = 'owner' AND active = 1 AND pin_hash IS NOT NULL ORDER BY id") as $o) {
+        foreach (Db::all("SELECT id, name, pin_hash FROM users WHERE role = 'owner' AND active = 1 AND pin_hash IS NOT NULL" . ($onlyOwnerId !== null ? ' AND id = ' . $onlyOwnerId : '') . ' ORDER BY id') as $o) {
             if (password_verify($pin, (string) $o['pin_hash'])) {
                 $approver = ['id' => (int) $o['id'], 'name' => (string) $o['name']];
                 break;

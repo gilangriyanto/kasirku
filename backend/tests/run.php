@@ -2903,6 +2903,7 @@ t('Riwayat: pembelian, hutang supplier, kas, mutasi stok, dan opname hanya untuk
 // ---------- Data awal client: saldo awal bon/hutang dan stok awal (Langkah 4 penutup) ----------
 
 use Kasirku\OpeningCsv;
+use Kasirku\OpeningService;
 
 t('Stok awal dari impor produk tercatat sebagai mutasi "initial", bukan pembelian, dan tidak menyentuh kas', function () {
     [$o] = fixtures();
@@ -3020,6 +3021,66 @@ t('Saldo awal CSV: baris salah dilaporkan dengan alasan dan tidak ada yang tersi
     eq([count_of('customers'), count_of('sales')], $before, 'tidak ada yang tersimpan');
     throws(DomainError::class, fn() => OpeningCsv::import($o, 'customers', "alamat\nx\n", false, null), 'wajib');
     throws(DomainError::class, fn() => OpeningCsv::import($o, 'customers', "nama;hutang_awal\nx;1\n", false, null), 'tidak dikenal');
+});
+t('Koreksi saldo awal: Pemilik + alasan + PIN; hanya selama belum ada pembayaran; audit sebelum/sesudah; tidak menyentuh kas', function () {
+    [$o, $c] = fixtures();
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    $csvC = "nama;bon_awal;tanggal_bon;jatuh_tempo\nPak Koreksi;1000000;01/12/2026;31/12/2026\nBu Bayar;500000;01/12/2026;31/12/2026\n";
+    $csvS = "nama;hutang_awal;tanggal_hutang;jatuh_tempo\nPT Koreksi;2000000;01/12/2026;31/12/2026\n";
+    $p = OpeningCsv::import($o, 'customers', $csvC, false, null);
+    OpeningCsv::import($o, 'customers', $csvC, true, $p['confirm_token']);
+    $p = OpeningCsv::import($o, 'suppliers', $csvS, false, null);
+    OpeningCsv::import($o, 'suppliers', $csvS, true, $p['confirm_token']);
+    $cid = (int) Db::one("SELECT id FROM customers WHERE name = 'Pak Koreksi'")['id'];
+    $bid = (int) Db::one("SELECT id FROM customers WHERE name = 'Bu Bayar'")['id'];
+    $sid = (int) Db::one("SELECT id FROM suppliers WHERE name = 'PT Koreksi'")['id'];
+    $inv = (int) Db::one('SELECT id FROM sales WHERE customer_id = ? AND is_opening = 1', [$cid])['id'];
+    $invB = (int) Db::one('SELECT id FROM sales WHERE customer_id = ? AND is_opening = 1', [$bid])['id'];
+    $po = (int) Db::one('SELECT id FROM purchases WHERE supplier_id = ? AND is_opening = 1', [$sid])['id'];
+    $cash0 = count_of('cash_entries');
+    $rep0 = ReportService::run($o, 'sales', ['from' => '2026-01-01', 'to' => '2026-12-31'])['totals'];
+    $ok = ['action' => 'update', 'amount' => 1200000, 'due_date' => '15/01/2027', 'reason' => 'salah catat dari buku', 'pin' => '482913'];
+
+    // hak akses, alasan, PIN
+    throws(ForbiddenError::class, fn() => OpeningService::correct($c, 'customers', $inv, $ok));
+    throws(DomainError::class, fn() => OpeningService::correct($o, 'customers', $inv, ['reason' => ' '] + $ok), 'Alasan');
+    throws(DomainError::class, fn() => OpeningService::correct($o, 'customers', $inv, ['action' => 'hapus'] + $ok), 'tindakan');
+    throws(\Kasirku\PinRequiredError::class, fn() => OpeningService::correct($o, 'customers', $inv, ['pin' => ''] + $ok), 'PIN');
+    throws(\Kasirku\PinRequiredError::class, fn() => OpeningService::correct($o, 'customers', $inv, ['pin' => '111111'] + $ok), 'salah');
+    eq(DebtService::customerBalance($cid), 1000000, 'tanpa PIN sah tidak ada yang berubah');
+
+    // ubah nominal + jatuh tempo, tercatat sebelum/sesudah
+    $r = OpeningService::correct($o, 'customers', $inv, $ok);
+    eq([$r['total'], $r['due_date'], $r['balance']], [1200000, '2027-01-15', 1200000], 'hasil koreksi');
+    $a = audits('opening_update')[0];
+    eq(str_contains(json_encode($a), '1000000') && str_contains(json_encode($a), '1200000') && str_contains(json_encode($a), 'salah catat dari buku'), true, 'audit memuat sebelum, sesudah, alasan');
+    throws(DomainError::class, fn() => OpeningService::correct($o, 'customers', $inv, ['amount' => 1200000, 'due_date' => '2027-01-15'] + $ok), 'Tidak ada yang berubah');
+    throws(DomainError::class, fn() => OpeningService::correct($o, 'customers', $inv, ['amount' => 0] + $ok), 'lebih dari 0');
+    throws(DomainError::class, fn() => OpeningService::correct($o, 'customers', $inv, ['due_date' => '2026-11-01'] + $ok), 'sebelum tanggal');
+
+    // sudah ada pembayaran: ditolak jelas
+    DebtService::payCustomer($o, $bid, 100000, 'cash');
+    throws(DomainError::class, fn() => OpeningService::correct($o, 'customers', $invB, $ok), 'sudah ada pembayaran');
+    throws(DomainError::class, fn() => OpeningService::correct($o, 'customers', $invB, ['action' => 'cancel'] + $ok), 'sudah ada pembayaran');
+    eq(DebtService::customerBalance($bid), 400000, 'saldo tidak berubah');
+
+    // hutang supplier: ubah, lalu batalkan; batal dua kali ditolak
+    $r = OpeningService::correct($o, 'suppliers', $po, ['amount' => 1800000] + $ok);
+    eq([$r['total'], $r['balance']], [1800000, 1800000], 'hutang diubah');
+    $r = OpeningService::correct($o, 'suppliers', $po, ['action' => 'cancel', 'reason' => 'tidak jadi', 'pin' => '482913']);
+    eq([$r['balance'], count(audits('opening_cancel'))], [0, 1], 'hutang dibatalkan dan tercatat');
+    throws(DomainError::class, fn() => OpeningService::correct($o, 'suppliers', $po, ['action' => 'cancel', 'reason' => 'x', 'pin' => '482913']), 'sudah dibatalkan');
+    // bon dibatalkan: saldo 0, tidak masuk daftar faktur terbuka, boleh diimpor ulang dengan nilai benar
+    OpeningService::correct($o, 'customers', $inv, ['action' => 'cancel', 'reason' => 'pelanggan salah orang', 'pin' => '482913']);
+    eq(DebtService::customerBalance($cid), 0, 'bon dibatalkan');
+    $p = OpeningCsv::import($o, 'customers', "nama;bon_awal\nPak Koreksi;750000\n", false, null);
+    eq([count($p['errors']), $p['opening_total']], [0, 750000], 'setelah dibatalkan boleh diimpor ulang');
+    // kas dan laporan penjualan tidak tersentuh oleh koreksi (kas hanya bertambah oleh pembayaran Rp 100.000 tadi)
+    eq(count_of('cash_entries'), $cash0 + 1, 'kas hanya karena pembayaran');
+    eq(ReportService::run($o, 'sales', ['from' => '2026-01-01', 'to' => '2026-12-31'])['totals'], $rep0, 'laporan penjualan tidak berubah');
+    // bukan faktur saldo awal
+    $normal = Db::insert("INSERT INTO sales (invoice_no, sold_at, cashier_id, cashier_name, method, subtotal, total, status) VALUES ('INV-X-0001', '2026-12-01 10:00:00', 1, 'Pemilik', 'cash', 1000, 1000, 'completed')");
+    throws(DomainError::class, fn() => OpeningService::correct($o, 'customers', $normal, $ok), 'bukan saldo awal');
 });
 foreach ($tests as $name => $fn) {
     if ((getenv('KASIRKU_ONLY') ?: '') !== '' && stripos($name, (string) getenv('KASIRKU_ONLY')) === false) {

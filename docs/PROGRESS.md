@@ -2,6 +2,10 @@
 
 > Baca file ini dulu di awal setiap sesi.
 
+## rc2 - koreksi saldo awal dan panduan pengguna
+
+- **Koreksi saldo awal oleh Pemilik** (`OpeningService`, `POST openings/{customers|suppliers}/{id}/correct`): ubah nominal/jatuh tempo atau batalkan, hanya selama belum ada pembayaran atau retur; wajib alasan dan PIN Pemilik (`Approval::confirmOwner`, PIN tetap diminta walau Pemilik); audit `opening_update`/`opening_cancel` dengan nilai sebelum/sesudah; tanpa gerakan kas/stok. UI: tombol "Koreksi saldo awal" di detail Pelanggan/Supplier. Tes backend dan e2e (`data-awal`, termasuk penolakan setelah ada pembayaran, PIN salah, tanpa alasan, kasir 403). Lihat `docs/DECISIONS.md`.
+- **Panduan pengguna**: `docs/PANDUAN-KASIR.md` dan `docs/PANDUAN-PEMILIK.md` (bahasa sederhana, langkah bernomor, screenshot dari `docs/screenshots/`, termasuk `44-koreksi-saldo-awal.png`).
 ## Penutup Langkah 4 - data besar, data awal client, rc1
 
 - **e2e penuh mode paket diulang dua kali setelah perbaikan tes pemilihan pelanggan: 62/62 dan 62/62** (mode dev 62/62; 62 = 61 lama + tes `data-awal`).
@@ -19,7 +23,7 @@
   Perbaikan: unduhan tidak lagi memuat seluruh berkas ke memori (sebelumnya `file_get_contents` = ukuran berkas di memori; di batas 128 MB akan gagal pada cadangan sekitar 100 MB). Tombol web diberi batas waktu 25 dtk (di bawah `max_execution_time`); bila terlewati, cadangan setengah jadi dihapus dan Pemilik diarahkan ke cadangan harian cron di daftar yang sama (ada tes). Kompresi gzip tidak dibuat: tidak ada jalur yang melewati batas, dan restore lewat phpMyAdmin membutuhkan .sql. Catatan kuota disk: cadangan harian x 14 (36 MB x 14 = 0,5 GB pada data sebesar ini).
 - **Data awal client**: stok awal impor produk = mutasi `initial` (sudah, kini ada tesnya, bukan pembelian). Baru: migrasi `008_saldo_awal` (`is_opening` di `sales` dan `purchases`), `OpeningCsv` (impor CSV dua tahap pelanggan+`bon_awal` dan supplier+`hutang_awal`, endpoint `POST customers/import` dan `suppliers/import`, hanya Pemilik), tombol Import CSV di halaman Pelanggan/Supplier. Saldo awal = faktur terbuka biasa tanpa item/stok/kas, dikecualikan dari laporan penjualan/laba dan riwayat transaksi, ikut laporan hutang-piutang, dibayar dengan alokasi normal, tidak bisa di-void sebagai penjualan, tidak bisa diimpor dua kali per orang. Tes backend (4 baru + 1) dan e2e `data-awal` (mengimpor template apa adanya).
 - **Template client**: `docs/template-data/{produk,pelanggan,supplier}.csv` (BOM UTF-8, pemisah `;`, 3 baris contoh) dan `docs/TEMPLATE-DATA.md`.
-- Keterbatasan: koreksi saldo awal yang salah ketik setelah tersimpan belum punya tombol (hubungi pengembang); jatuh tempo bawaan supplier memakai pengaturan "tempo bon" yang sama.
+- Keterbatasan: jatuh tempo bawaan supplier memakai pengaturan "tempo bon" yang sama.
 ## Langkah 4 - SPA statis dan paket deploy cPanel (menunggu konfirmasi pemilik)
 
 Commit: keputusan void/retur tunai (`881064a`) dan Langkah 4 (commit terakhir). Panduan pasang: `docs/DEPLOY.md`.

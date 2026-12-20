@@ -24,6 +24,7 @@ use Kasirku\MasterService;
 use Kasirku\PinRequiredError;
 use Kasirku\CashSourceRequired;
 use Kasirku\OpeningCsv;
+use Kasirku\OpeningService;
 use Kasirku\ProductCsv;
 use Kasirku\ProductService;
 use Kasirku\RawResponse;
@@ -130,6 +131,7 @@ try {
         ['POST', '#^products$#', fn($u, $p, $b) => ProductService::create($u, $b)],
         ['GET', '#^products/export$#', fn($u, $p, $b, $q) => ProductCsv::export($u, (string) ($q['delimiter'] ?? ';'))],
         ['POST', '#^(customers|suppliers)/import$#', fn($u, $p, $b) => OpeningCsv::import($u, (string) $p[0], (string) ($b['csv'] ?? ''), ($b['mode'] ?? 'preview') === 'commit', isset($b['confirm_token']) ? (string) $b['confirm_token'] : null)],
+        ['POST', '#^openings/(customers|suppliers)/(\d+)/correct$#', fn($u, $p, $b) => OpeningService::correct($u, (string) $p[0], (int) $p[1], $b)],
         ['POST', '#^products/import$#', fn($u, $p, $b) => ProductCsv::import($u, (string) ($b['csv'] ?? ''), ($b['mode'] ?? 'preview') === 'commit', !empty($b['update_existing']), isset($b['confirm_token']) ? (string) $b['confirm_token'] : null)],
         ['POST', '#^products/barcode$#', fn($u) => ProductService::generateBarcode($u)],
         ['GET', '#^products/(\d+)$#', fn($u, $p) => ProductService::get($u, (int) $p[0])],

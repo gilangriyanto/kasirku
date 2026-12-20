@@ -85,7 +85,7 @@ Wajib hanya **nama**.
 - **Tidak mengubah laporan penjualan dan laba**, tidak menambah stok, dan **tidak mengubah kas** saat dimasukkan. Uang baru tercatat di kas ketika pelanggan benar-benar membayar atau toko benar-benar membayar supplier.
 - Saldo awal tampil di laporan Hutang-Piutang dan menghitung batas bon pelanggan.
 - **Jangan mengimpor dua kali** untuk orang yang sama: aplikasi menolak dengan pesan "sudah punya saldo awal" supaya saldo tidak menggandakan.
-- Saldo awal bukan penjualan, jadi tidak bisa di-void. Bila ada salah ketik setelah tersimpan, hubungi pengembang untuk koreksi.
+- Saldo awal bukan penjualan, jadi tidak bisa di-void. Salah ketik setelah tersimpan dikoreksi oleh Pemilik di Pelanggan/Supplier > klik nama > "Koreksi saldo awal" (ubah nominal/jatuh tempo atau batalkan), wajib alasan dan PIN Pemilik, dan HANYA selama belum ada pembayaran pada faktur itu. Sudah ada pembayaran = ditolak; catat selisihnya sebagai transaksi biasa.
 
 ## Daftar periksa sebelum impor
 

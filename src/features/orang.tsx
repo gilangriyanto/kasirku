@@ -6,7 +6,7 @@ import { api, errorMessage } from "@/lib/api";
 import { dateTime, METHOD_LABEL, rupiah } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { Page } from "@/lib/types";
-import { OpeningImportDialog } from "./saldo-awal";
+import { CorrectOpeningDialog, OpeningImportDialog } from "./saldo-awal";
 import { Add, Button, Confirm, Field, Heading, Input, Modal, Select, Status } from "./ui";
 import { useDebounced } from "./kasir/use-debounced";
 import { FormError, PayStatus, ServerTable, toMoney, useWrite } from "./ops/kit";
@@ -41,6 +41,7 @@ type Invoice = {
   paid_total: number;
   open: number;
   pay_status: string;
+  is_opening?: boolean;
 };
 type Detail = {
   customer?: Party;
@@ -417,6 +418,7 @@ function PartyDetail({
     retry: false,
   });
   const w = useWrite();
+  const [correcting, setCorrecting] = useState<Invoice | null>(null);
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState("cash");
   const [local, setLocal] = useState("");
@@ -565,12 +567,13 @@ function PartyDetail({
                   <th>Dibayar</th>
                   <th>Sisa</th>
                   <th>Status</th>
+                  <th>Saldo awal</th>
                 </tr>
               </thead>
               <tbody>
                 {d.invoices.length === 0 && (
                   <tr>
-                    <td colSpan={8}>Belum ada faktur.</td>
+                    <td colSpan={9}>Belum ada faktur.</td>
                   </tr>
                 )}
                 {d.invoices.map((i) => (
@@ -588,6 +591,21 @@ function PartyDetail({
                     </td>
                     <td>
                       <PayStatus value={i.pay_status} />
+                    </td>
+                    <td>
+                      {i.is_opening ? (
+                        owner && i.paid_total === 0 && i.returned_total === 0 ? (
+                          <Button variant="outline" onClick={() => setCorrecting(i)}>
+                            Koreksi saldo awal
+                          </Button>
+                        ) : (
+                          <span className="field-hint">
+                            Saldo awal, sudah ada pembayaran: tidak bisa dikoreksi
+                          </span>
+                        )
+                      ) : (
+                        ""
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -627,6 +645,22 @@ function PartyDetail({
           Tutup
         </Button>
       </div>
+      {correcting && (
+        <CorrectOpeningDialog
+          supplier={supplier}
+          invoice={{
+            id: correcting.id,
+            document: noOf(correcting),
+            total: correcting.total,
+            due_date: correcting.due_date,
+          }}
+          onClose={() => setCorrecting(null)}
+          onDone={() => {
+            void detail.refetch();
+            onChanged();
+          }}
+        />
+      )}
     </Modal>
   );
 }

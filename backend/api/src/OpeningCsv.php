@@ -174,8 +174,8 @@ final class OpeningCsv
                 if ($found) {
                     $id = (int) $found['id'];
                     $has = $cust
-                        ? Db::one('SELECT id FROM sales WHERE customer_id = ? AND is_opening = 1 LIMIT 1', [$id])
-                        : Db::one('SELECT id FROM purchases WHERE supplier_id = ? AND is_opening = 1 LIMIT 1', [$id]);
+                        ? Db::one("SELECT id FROM sales WHERE customer_id = ? AND is_opening = 1 AND status = 'completed' LIMIT 1", [$id])
+                        : Db::one('SELECT id FROM purchases WHERE supplier_id = ? AND is_opening = 1 AND returned_total < total LIMIT 1', [$id]);
                     if ($has) {
                         throw new DomainError("'$name' sudah punya saldo awal. Impor dua kali akan menggandakan saldo; ubah lewat pembayaran biasa.");
                     }
@@ -227,7 +227,7 @@ final class OpeningCsv
     }
 
     /** Terima 2026-12-31, 31/12/2026, atau 31-12-2026 (Excel Indonesia); hasilnya YYYY-MM-DD yang valid. */
-    private static function date(string $v, string $label): string
+    public static function date(string $v, string $label): string
     {
         if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $m)) {
             [$y, $mo, $d] = [(int) $m[1], (int) $m[2], (int) $m[3]];
