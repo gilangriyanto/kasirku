@@ -27,7 +27,7 @@ npm install
 mysql -u root -e "CREATE DATABASE IF NOT EXISTS kasirku_dev CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 ```
 
-**4. Isi konfigurasi backend** (sekali saja):
+**4. Buat `config.php` backend** (sekali saja). Tanpa file ini `npm run dev:api` menjawab error "config.php tidak ditemukan":
 
 ```powershell
 Copy-Item backend\api\config.example.php backend\api\config.php
@@ -60,7 +60,7 @@ npm run dev:api
 npm run dev
 ```
 
-Buka alamat yang tampil di terminal (biasanya `http://localhost:8080`). Panggilan `/api` otomatis diteruskan ke backend.
+Lihat baris **Local:** di terminal, mis. `http://localhost:8080` (jadi `8081` dst. bila port 8080 sedang dipakai program lain). **Buka alamat itu di browser, BUKAN `127.0.0.1:8088`.** Alamat 8088 hanyalah backend (hanya menjawab data JSON, tidak punya tampilan); tampilan aplikasi dan penerusan `/api` ke backend ada di alamat `npm run dev`.
 
 **8. Login.** Akun data contoh (hanya untuk laptop):
 
