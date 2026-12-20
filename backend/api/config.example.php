@@ -10,6 +10,9 @@ return [
         'user' => 'cpanelusername_kasirku',
         'pass' => 'GANTI_DENGAN_PASSWORD_DATABASE',
     ],
+    // Folder cadangan database (dibuat otomatis sebelum pembaruan skema). Isi path DI LUAR public_html, mis. '/home/USER/kasirku-backups'.
+    // Bila dikosongkan, dipakai folder 'kasirku-backups' di sebelah folder kode (dijaga .htaccess).
+    // 'backup_dir' => '/home/cpanelusername/kasirku-backups',
     // true hanya saat pengembangan: menampilkan pesan error teknis di respons API.
     'debug' => false,
 ];

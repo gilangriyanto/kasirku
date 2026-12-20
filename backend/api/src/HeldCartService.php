@@ -13,6 +13,27 @@ final class HeldCartService
 {
     public const MAX_PER_USER = 20;
 
+    /** Batas waktu terlama yang masih berlaku (null = tidak pernah kedaluwarsa). Pengaturan held_expire_days, awal 7 hari. */
+    public static function cutoff(): ?string
+    {
+        $days = Settings::int('held_expire_days', 7);
+        return $days > 0 ? Clock::now()->modify('-' . $days . ' days')->format('Y-m-d H:i:s') : null;
+    }
+
+    /** Hapus tahanan yang sudah kedaluwarsa (dipanggil Maintenance). Mengembalikan jumlah yang dihapus. */
+    public static function purgeExpired(): int
+    {
+        $cut = self::cutoff();
+        if ($cut === null) {
+            return 0;
+        }
+        $n = Db::run('DELETE FROM held_carts WHERE created_at < ?', [$cut]);
+        if ($n > 0) {
+            Audit::log(null, 'held_cart_expire', 'held_cart', '', null, ['deleted' => $n]);
+        }
+        return $n;
+    }
+
     /** Input: items[{product_id, qty, unit_id?, discount?}], customer_id?, discount_type?, discount_value?, note?, label? */
     public static function hold(array $actor, array $in): array
     {
@@ -22,7 +43,7 @@ final class HeldCartService
             if (!is_array($raw) || !$raw) {
                 throw new DomainError('Keranjang masih kosong, tidak ada yang bisa ditahan.');
             }
-            if ((int) Db::one('SELECT COUNT(*) c FROM held_carts WHERE user_id = ?', [$actor['id']])['c'] >= self::MAX_PER_USER) {
+            if ((int) Db::one('SELECT COUNT(*) c FROM held_carts WHERE user_id = ? AND created_at >= ?', [$actor['id'], self::cutoff() ?? '2000-01-01 00:00:00'])['c'] >= self::MAX_PER_USER) {
                 throw new DomainError('Sudah ada ' . self::MAX_PER_USER . ' transaksi ditahan. Lanjutkan atau hapus sebagian dulu.');
             }
             $customerId = null;
@@ -90,8 +111,8 @@ final class HeldCartService
         $rows = Db::all(
             'SELECT h.id, h.user_id, u.name AS cashier_name, h.customer_id, c.name AS customer_name, h.payload, h.created_at
              FROM held_carts h JOIN users u ON u.id = h.user_id LEFT JOIN customers c ON c.id = h.customer_id'
-            . ($owner ? '' : ' WHERE h.user_id = ?') . ' ORDER BY h.created_at DESC, h.id DESC',
-            $owner ? [] : [$actor['id']]
+            . ' WHERE h.created_at >= ?' . ($owner ? '' : ' AND h.user_id = ?') . ' ORDER BY h.created_at DESC, h.id DESC',
+            $owner ? [self::cutoff() ?? '2000-01-01 00:00:00'] : [self::cutoff() ?? '2000-01-01 00:00:00', $actor['id']]
         );
         return array_map(function ($r) {
             $pl = json_decode((string) $r['payload'], true) ?: [];
@@ -168,17 +189,22 @@ final class HeldCartService
     /** Dipanggil SaleService::checkout di transaksi yang sama: keranjang tahanan habis saat penjualan sah. */
     public static function consume(array $actor, int $id): void
     {
-        $h = self::owned($actor, $id, true);
+        // kedaluwarsa tidak menghalangi: keranjang yang sudah terlanjur dibuka lalu dibayar tetap sah
+        $h = self::owned($actor, $id, true, true);
         Db::run('DELETE FROM held_carts WHERE id = ?', [(int) $h['id']]);
     }
 
-    private static function owned(array $actor, int $id, bool $lock = false): array
+    private static function owned(array $actor, int $id, bool $lock = false, bool $ignoreExpiry = false): array
     {
         Permissions::require($actor, 'sale.create');
         $h = Db::one('SELECT * FROM held_carts WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''), [$id]);
         if (!$h || ($actor['role'] !== 'owner' && (int) $h['user_id'] !== (int) $actor['id'])) {
             // kasir lain tidak boleh tahu bahwa keranjangnya ada
-            throw new DomainError('Transaksi tahanan tidak ditemukan (mungkin sudah dibayar atau dihapus).');
+            throw new DomainError('Transaksi tahanan tidak ditemukan (mungkin sudah dibayar, dihapus, atau kedaluwarsa).');
+        }
+        $cut = self::cutoff();
+        if (!$ignoreExpiry && $cut !== null && $h['created_at'] < $cut) {
+            throw new DomainError('Transaksi tahanan ini sudah kedaluwarsa (lebih dari ' . Settings::int('held_expire_days', 7) . ' hari) dan tidak bisa dilanjutkan. Buat transaksi baru.');
         }
         return $h;
     }

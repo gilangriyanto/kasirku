@@ -30,6 +30,7 @@ INSERT INTO settings (k, v) VALUES
   ('group_discount_teknisi', '0'),
   ('group_discount_kontraktor', '0'),
   ('bon_overdue_policy', 'warn'),
+  ('held_expire_days', '7'),
   ('maintenance_at', '2000-01-01 00:00:00');
 
 CREATE TABLE users (
@@ -411,3 +412,18 @@ CREATE TABLE idempotency_keys (
   PRIMARY KEY (user_id, idem_key),
   KEY ix_idem_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- BEGIN schema_migrations (dibuat oleh tools/sync-schema.php; jangan diedit manual)
+CREATE TABLE schema_migrations (
+  version CHAR(3) NOT NULL PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  checksum CHAR(64) NOT NULL,
+  applied_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES
+  ('001', 'baseline', '1963c5f6c207131ea64aef3679d59920fa3b5b4e0f8cab8628d10c0f7cfdde1f', NOW()),
+  ('002', 'diskon_grup_batas_bon', '2dc1904a2a914ea2ba1d1fb50a0921d9cf91968b75c594c18c777a766d36f943', NOW()),
+  ('003', 'satuan_beli', '3a59d84c3ddc94df8f516aa462e477c1003166782136048b8d44308c788a0783', NOW()),
+  ('004', 'indeks_laporan', '2c82cb5359e715f32ddb766f7ebbe9ea96dfba811c9214bb8eecd3b3dff91529', NOW()),
+  ('005', 'tahanan_kedaluwarsa', 'b54c830f4cf25ffc038f6af00173eb4ed3127e9576a435236e944d6d6d44d0ff', NOW());
+-- END schema_migrations

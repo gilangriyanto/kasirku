@@ -2,6 +2,12 @@
 
 > Baca file ini dulu di awal setiap sesi.
 
+## Keputusan pemilik setelah B2+C (selesai, ter-push)
+
+- [x] Migrasi dari web (opsi A + D): `SystemService`, `DbBackup` (cadangan PHP murni, terverifikasi, bisa dipulihkan - dites memulihkan ke DB lain dan membandingkan `CHECKSUM TABLE` semua tabel), `SchemaGuard` (database tertinggal / pemeliharaan = tulis ditolak 503), reauth password, `tools/backup.php`, `migrate.php` dengan cadangan otomatis, `tools/sync-schema.php` + blok `schema_migrations` di `schema.sql`. Migrasi 005.
+- [x] Tahanan kedaluwarsa 7 hari (pengaturan). [x] Ringkasan shift kasir (tanpa uang diharapkan) + blind count dites. [x] `POST sales/quote`.
+- Verifikasi: tes backend **88/88** (PHP 8.6.1), smoke HTTP **95/95**.
+
 ## Langkah 2 - Bagian B2 + C: batas bon, satuan beli, migrasi, tahanan, dashboard, laporan (selesai, menunggu konfirmasi untuk Langkah 3)
 
 - [x] B2-1 Diskon persen per grup pelanggan (pengaturan Pemilik, harga terendah vs grosir), batas bon per pelanggan (PIN Pemilik untuk melewati), kebijakan bon lewat jatuh tempo (`bon_overdue_policy`), kasir boleh menambah pelanggan (data dasar). Migrasi 002.

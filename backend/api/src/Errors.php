@@ -27,5 +27,14 @@ class TooManyAttempts extends \RuntimeException {}
 /** Permintaan bentrok / masih diproses (HTTP 409). */
 class ConflictError extends \RuntimeException {}
 
+/** Internal: hasil hitung ulang (quote) penjualan; dilempar supaya transaksi DB di-rollback. Tidak pernah sampai ke pengguna. */
+final class QuoteDone extends \RuntimeException
+{
+    public function __construct(public readonly array $result)
+    {
+        parent::__construct('quote');
+    }
+}
+
 /** Internal: kunci idempotensi sudah ada. Tidak pernah sampai ke pengguna. */
 final class IdempotencyDuplicate extends \RuntimeException {}

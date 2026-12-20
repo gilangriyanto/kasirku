@@ -116,6 +116,25 @@ final class Auth
         });
     }
 
+    /**
+     * Konfirmasi password untuk tindakan berbahaya (mis. perbarui database). Dibatasi 5 salah per 15 menit per akun.
+     * @throws DomainError bila salah, TooManyAttempts bila terlalu sering salah
+     */
+    public static function reauthenticate(array $user, string $password): void
+    {
+        $tag = 'reauth:' . (int) $user['id'];
+        $since = Clock::now()->modify('-900 seconds')->format('Y-m-d H:i:s');
+        if ((int) Db::one('SELECT COUNT(*) c FROM login_attempts WHERE created_at >= ? AND username = ?', [$since, $tag])['c'] >= self::MAX_PAIR_FAILS) {
+            throw new TooManyAttempts('Terlalu banyak password salah. Coba lagi dalam 15 menit.');
+        }
+        $row = Db::one('SELECT password_hash FROM users WHERE id = ?', [$user['id']]);
+        if ($password === '' || !$row || !password_verify($password, $row['password_hash'])) {
+            Db::run('INSERT INTO login_attempts (username, ip, created_at) VALUES (?,?,?)', [$tag, self::ip(), Db::now()]);
+            throw new DomainError('Password salah. Masukkan password akun Anda untuk melanjutkan.');
+        }
+        Db::run('DELETE FROM login_attempts WHERE username = ?', [$tag]);
+    }
+
     public static function assertStrong(string $password): void
     {
         if (mb_strlen($password) < self::MIN_PASSWORD) {

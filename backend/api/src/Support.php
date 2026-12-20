@@ -16,7 +16,7 @@ final class Settings
     public static function publicAll(): array
     {
         $a = self::all();
-        unset($a['maintenance_at']);
+        unset($a['maintenance_at'], $a['maintenance_until']);
         return $a;
     }
 

@@ -11,10 +11,11 @@ final class SaleService
      * Input: items[{product_id, qty, discount?}], customer_id?, method, received?,
      *        discount_type ('rp'|'percent'), discount_value, note?
      */
-    public static function checkout(array $actor, array $in): array
+    public static function checkout(array $actor, array $in, bool $quote = false): array
     {
         Permissions::require($actor, 'sale.create');
-        return Db::tx(function () use ($actor, $in) {
+        return Db::tx(function () use ($actor, $in, $quote) {
+            $needsPin = []; // hanya mode quote: tindakan yang nanti butuh PIN Pemilik
             $isOwner = $actor['role'] === 'owner';
             $method = (string) ($in['method'] ?? '');
             if (!in_array($method, self::METHODS, true)) {
@@ -142,7 +143,9 @@ final class SaleService
                 $totalDiscount += $l['d'];
             }
             $approvedBy = null;
-            if ($totalDiscount > 0 && !$isOwner && !Approval::discountWithinLimit($totalDiscount, $grossSum)) {
+            if ($quote && $totalDiscount > 0 && !$isOwner && !Approval::discountWithinLimit($totalDiscount, $grossSum)) {
+                $needsPin[] = ['type' => 'discount', 'message' => 'Diskon ini melebihi batas kasir; butuh PIN Pemilik saat membayar.'];
+            } elseif ($totalDiscount > 0 && !$isOwner && !Approval::discountWithinLimit($totalDiscount, $grossSum)) {
                 $approvedBy = Approval::authorize($actor, 'discount', isset($in['owner_pin']) ? (string) $in['owner_pin'] : null, 'sale', 'baru', [
                     'discount' => $totalDiscount,
                     'gross' => $grossSum,
@@ -156,7 +159,7 @@ final class SaleService
             $rounding = $total - $total0;
 
             if ($method === 'cash') {
-                $received = Num::money($in['received'] ?? 0, 'Uang diterima');
+                $received = $quote ? $total : Num::money($in['received'] ?? 0, 'Uang diterima');
                 if ($received < $total) {
                     throw new DomainError('Uang diterima belum mencukupi.');
                 }
@@ -195,7 +198,9 @@ final class SaleService
             $creditApprover = null;
             $creditOverride = false;
             if ($creditNeeds) {
-                if ($isOwner) {
+                if ($quote && !$isOwner) {
+                    $needsPin[] = ['type' => 'credit', 'message' => implode(' ', $creditNeeds)];
+                } elseif ($isOwner) {
                     $creditOverride = true;
                     $warnings = array_merge($warnings, $creditNeeds);
                 } else {
@@ -252,15 +257,39 @@ final class SaleService
             if ($creditOverride) {
                 Audit::log($actor, 'credit_override_owner', 'sale', $saleId, null, ['invoice' => $invoice, 'reasons' => $creditNeeds]);
             }
-            if (!empty($in['held_id'])) {
+            if (!$quote && !empty($in['held_id'])) {
                 // keranjang tahanan habis di transaksi yang sama; dibayar dua kali dengan held_id sama -> ditolak
                 HeldCartService::consume($actor, (int) $in['held_id']);
             }
-            Audit::log($actor, 'sale_create', 'sale', $saleId, null, ['invoice' => $invoice, 'total' => $total, 'method' => $method]);
+            if (!$quote) {
+                Audit::log($actor, 'sale_create', 'sale', $saleId, null, ['invoice' => $invoice, 'total' => $total, 'method' => $method]);
+            }
             $out = self::get($saleId);
             $out['warnings'] = $warnings;
+            if ($quote) {
+                $out['needs_pin'] = $needsPin;
+                throw new QuoteDone($out); // batalkan semua yang tertulis di atas (nomor faktur, stok, kas)
+            }
             return $out;
         });
+    }
+
+    /**
+     * Hitung ulang keranjang di SERVER tanpa menyimpan apa pun: harga (grosir/grup), diskon, PPN, pembulatan, total, kembalian.
+     * Sumber angka final untuk layar kasir. Aturan sama persis dengan checkout (dijalankan lalu di-rollback).
+     * Kesalahan (stok kurang, diskon > harga, produk nonaktif, dll.) dilempar seperti checkout.
+     * Tindakan yang butuh PIN Pemilik dikembalikan di needs_pin, tidak dilempar.
+     */
+    public static function quote(array $actor, array $in): array
+    {
+        try {
+            self::checkout($actor, $in, true);
+        } catch (QuoteDone $q) {
+            $r = $q->result;
+            unset($r['invoice_no']);
+            return $r;
+        }
+        throw new \LogicException('quote tidak selesai');
     }
 
     public static function get(int $id): ?array

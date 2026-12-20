@@ -20,6 +20,31 @@ final class ShiftService
         return (int) $shift['opening_cash'] + $net;
     }
 
+    /**
+     * Ringkasan shift berjalan untuk kasir: daftar transaksinya (untuk cetak ulang struk).
+     * SENGAJA tanpa uang tunai yang diharapkan dan tanpa total per metode, supaya hitung fisik saat tutup shift tetap "buta".
+     */
+    public static function summary(array $actor): array
+    {
+        Permissions::require($actor, 'sale.read');
+        $shift = self::activeFor((int) $actor['id']);
+        if (!$shift) {
+            return ['shift' => null, 'sales' => [], 'count' => 0];
+        }
+        $rows = Db::all(
+            "SELECT s.id, s.invoice_no, s.sold_at, s.method, s.total, s.status, c.name AS customer_name,
+                    (SELECT COUNT(*) FROM sale_items i WHERE i.sale_id = s.id) AS item_count
+             FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
+             WHERE s.shift_id = ? AND s.cashier_id = ? ORDER BY s.sold_at DESC, s.id DESC",
+            [$shift['id'], $actor['id']]
+        );
+        $sales = array_map(fn($r) => [
+            'id' => (int) $r['id'], 'invoice_no' => $r['invoice_no'], 'sold_at' => $r['sold_at'], 'method' => $r['method'],
+            'total' => (int) $r['total'], 'status' => $r['status'], 'customer_name' => $r['customer_name'], 'item_count' => (int) $r['item_count'],
+        ], $rows);
+        return ['shift' => ['id' => (int) $shift['id'], 'opened_at' => $shift['opened_at']], 'sales' => $sales, 'count' => count($sales)];
+    }
+
     public static function open(array $actor, mixed $opening): array
     {
         Permissions::require($actor, 'shift.open');

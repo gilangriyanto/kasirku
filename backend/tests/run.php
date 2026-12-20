@@ -488,7 +488,7 @@ function random_world(int $seed, int $days = 100, int $opsPerDay = 4): array
                 try {
                     if ($roll <= 72) {
                         $items = [];
-                        foreach (array_rand(array_flip($pids), mt_rand(1, 3)) as $pid) {
+                        foreach ((array) array_rand(array_flip($pids), mt_rand(1, 3)) as $pid) {
                             $pid = (int) $pid;
                             $dec = in_array($pid, [1, $pids[3]], true);
                             $qty = $dec ? mt_rand(1, 400) / 10 : mt_rand(1, 6);
@@ -2113,6 +2113,276 @@ t('Bon lewat jatuh tempo: kebijakan warn (awal) / block / pin; lunas = tidak dia
         DebtService::payCustomer($c, 1, DebtService::customerBalance(1), 'cash');
         eq(count($bon($c)['warnings']), 0, 'setelah lunas tidak ada peringatan');
     });
+});
+
+// ---------- Keputusan pemilik: tahanan kedaluwarsa, ringkasan shift kasir, quote, migrasi dari web ----------
+
+use Kasirku\SchemaGuard;
+use Kasirku\SystemService;
+use Kasirku\DbBackup;
+use Kasirku\Maintenance;
+
+function tmpDir(): string
+{
+    $d = sys_get_temp_dir() . '/kasirku_t_' . bin2hex(random_bytes(4));
+    mkdir($d);
+    return $d;
+}
+
+function rmTree(string $d): void
+{
+    foreach (glob($d . '/{,.}*', GLOB_BRACE) ?: [] as $f) {
+        if (is_file($f)) {
+            unlink($f);
+        }
+    }
+    @rmdir($d);
+}
+
+function otherConn(): PDO
+{
+    return new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', getenv('KASIRKU_TEST_DB_HOST') ?: 'localhost', (int) (getenv('KASIRKU_TEST_DB_PORT') ?: 3306), getenv('KASIRKU_TEST_DB_NAME')), getenv('KASIRKU_TEST_DB_USER') ?: 'root', getenv('KASIRKU_TEST_DB_PASS') ?: '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+}
+
+t('Tahanan kedaluwarsa: 7 hari (pengaturan), tidak muncul/tidak bisa dilanjutkan, dibersihkan otomatis, 0 = tidak pernah, kasir tak bisa ubah', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    eq(Settings::str('held_expire_days'), '7', 'nilai awal 7 hari');
+    throws(ForbiddenError::class, fn() => \Kasirku\SettingsService::update($c, ['held_expire_days' => 1]));
+    foreach ([-1, 366, 'x', 1.5] as $bad) {
+        throws(DomainError::class, fn() => \Kasirku\SettingsService::update($o, ['held_expire_days' => $bad]), 'Masa berlaku');
+    }
+    $fresh = (int) HeldCartService::hold($c, ['items' => [item(2, 1)]])['id'];
+    $old = (int) HeldCartService::hold($c, ['items' => [item(2, 2)]])['id'];
+    $edge = (int) HeldCartService::hold($c, ['items' => [item(2, 3)]])['id'];
+    Db::run('UPDATE held_carts SET created_at = ? WHERE id = ?', [date('Y-m-d H:i:s', strtotime('-8 days')), $old]);
+    Db::run('UPDATE held_carts SET created_at = ? WHERE id = ?', [date('Y-m-d H:i:s', strtotime('-6 days -23 hours')), $edge]);
+    eq(array_column(HeldCartService::list($c), 'id'), [$fresh, $edge], 'kedaluwarsa tidak tampil; 6 hari 23 jam masih berlaku');
+    eq(array_column(HeldCartService::list($o), 'id'), [$fresh, $edge], 'Pemilik juga tidak melihat yang kedaluwarsa');
+    throws(DomainError::class, fn() => HeldCartService::resume($c, $old), 'kedaluwarsa');
+    eq(HeldCartService::resume($c, $edge)['id'], $edge, 'yang belum lewat bisa dilanjutkan');
+    // sudah terlanjur dibuka lalu dibayar setelah lewat batas: tetap sah dan keranjang habis
+    SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'held_id' => $old, 'items' => [item(2, 2)]]);
+    eq(count_of('sales'), 1, 'penjualan sah');
+    eq(Db::one('SELECT COUNT(*) c FROM held_carts WHERE id = ?', [$old])['c'], 0, 'keranjang kedaluwarsa habis dipakai');
+    // pembersihan otomatis
+    Db::run('UPDATE held_carts SET created_at = ? WHERE id = ?', [date('Y-m-d H:i:s', strtotime('-9 days')), $edge]);
+    $r = Maintenance::run();
+    eq($r['held_carts'], 1, 'Maintenance menghapus yang kedaluwarsa');
+    eq(array_column(Db::all('SELECT id FROM held_carts'), 'id'), [$fresh], 'yang masih berlaku tetap ada');
+    eq(count(audits('held_cart_expire')), 1, 'tercatat');
+    // 7 -> 30 hari: yang berumur 20 hari valid lagi; 0: tidak pernah
+    $x = (int) HeldCartService::hold($c, ['items' => [item(2, 1)]])['id'];
+    Db::run('UPDATE held_carts SET created_at = ? WHERE id = ?', [date('Y-m-d H:i:s', strtotime('-20 days')), $x]);
+    eq(in_array($x, array_column(HeldCartService::list($c), 'id')), false, 'umur 20 hari, batas 7: tidak tampil');
+    \Kasirku\SettingsService::update($o, ['held_expire_days' => 30]);
+    eq(in_array($x, array_column(HeldCartService::list($c), 'id')), true, 'batas 30: tampil');
+    Db::run('UPDATE held_carts SET created_at = ? WHERE id = ?', [date('Y-m-d H:i:s', strtotime('-400 days')), $x]);
+    \Kasirku\SettingsService::update($o, ['held_expire_days' => 0]);
+    eq(in_array($x, array_column(HeldCartService::list($c), 'id')), true, '0 = tidak pernah kedaluwarsa');
+    eq(Maintenance::run()['held_carts'], 0, 'dan tidak dibersihkan');
+    eq(count(audits('settings_update')), 2, 'perubahan pengaturan tercatat');
+});
+
+t('Ringkasan shift kasir: hanya transaksinya di shift berjalan; TANPA uang tunai yang diharapkan; tutup shift buta (hitung dulu, selisih sesudahnya)', function () {
+    [$o, $c] = fixtures();
+    eq(ShiftService::summary($c), ['shift' => null, 'sales' => [], 'count' => 0], 'tanpa shift');
+    withShifts($o, $c);
+    $a = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+    $b = SaleService::checkout($c, ['method' => 'qris', 'items' => [item(2, 2)]]);
+    SaleService::checkout($o, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]); // milik Pemilik
+    SaleService::void($o, (int) $b['id'], 'salah input');
+    $sum = ShiftService::summary($c);
+    eq($sum['count'], 2, 'hanya 2 transaksi kasir ini');
+    eq(array_column($sum['sales'], 'invoice_no'), [$b['invoice_no'], $a['invoice_no']], 'terbaru dulu');
+    eq(array_column($sum['sales'], 'status'), ['void', 'completed'], 'status tampil (void ditandai)');
+    eq([$sum['sales'][1]['total'], $sum['sales'][1]['method'], $sum['sales'][1]['item_count']], [25000, 'cash', 1], 'isi baris');
+    $json = json_encode($sum);
+    foreach (['expected', 'opening', 'counted', 'difference', 'drawer'] as $k) {
+        eq(stripos($json, $k), false, "ringkasan tidak memuat '$k'");
+    }
+    $act = ShiftService::activeFor(2);
+    eq($act['expected_cash'], null, 'baris shift aktif tidak membawa angka yang diharapkan');
+    // blind count: tutup shift menerima hitungan fisik; selisih baru muncul di hasilnya
+    $res = ShiftService::close($c, 200000 + 25000 - 1000);
+    eq([$res['expected'], $res['counted'], $res['difference']], [225000, 224000, -1000], 'selisih dihitung server setelah kasir memasukkan hitungannya');
+    eq(ShiftService::summary($c)['sales'], [], 'shift sudah tutup: ringkasan kosong');
+    ShiftService::open($c, 0);
+    eq(ShiftService::summary($c)['count'], 0, 'shift baru tidak membawa transaksi shift lama');
+});
+
+t('Hitung ulang (quote): angka sama persis dengan checkout, tidak menyimpan apa pun, tindakan PIN dilaporkan bukan dilempar', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    Db::run("UPDATE settings SET v='1' WHERE k='tax_enabled'");
+    Db::run("UPDATE settings SET v='500' WHERE k='rounding'");
+    Settings::flush();
+    $in = ['method' => 'cash', 'items' => [item(1, 60), item(2, 1)], 'customer_id' => 1];
+    $auditBefore = count_of('audit_log');
+    $q = SaleService::quote($c, $in);
+    eq(count_of('sales'), 0, 'quote tidak membuat penjualan');
+    eq([stock(1), stock(2)], ['100.000', '20.000'], 'stok utuh');
+    eq(count_of('cash_entries') + count_of('stock_movements') + count_of('audit_log') - $auditBefore, 0, 'tidak ada kas/mutasi/audit baru');
+    eq(isset($q['invoice_no']), false, 'tidak mengeluarkan nomor faktur');
+    $real = SaleService::checkout($c, $in + ['received' => 1000000]);
+    eq(preg_match('/-0001$/', $real['invoice_no']), 1, 'nomor faktur tidak terpakai oleh quote');
+    foreach (['subtotal', 'tax', 'rounding', 'total', 'discount'] as $k) {
+        eq($q[$k], $real[$k], "quote.$k = checkout.$k");
+    }
+    eq(array_map(fn($i) => [$i['product_id'], $i['unit_price'], $i['line_total'], $i['price_source']], $q['items']),
+       array_map(fn($i) => [$i['product_id'], $i['unit_price'], $i['line_total'], $i['price_source']], $real['items']), 'baris sama');
+    // diskon di atas batas kasir: dilaporkan, tidak error
+    $d = SaleService::quote($c, ['method' => 'cash', 'items' => [item(2, 1, 5000)]]);
+    eq(array_column($d['needs_pin'], 'type'), ['discount'], 'butuh PIN diskon');
+    eq($d['subtotal'], 20000, 'subtotal setelah diskon tetap dihitung');
+    eq(SaleService::quote($o, ['method' => 'cash', 'items' => [item(2, 1, 5000)]])['needs_pin'], [], 'Pemilik tanpa PIN');
+    // batas bon
+    Db::run('UPDATE customers SET credit_limit = 10000 WHERE id = 1');
+    eq(array_column(SaleService::quote($c, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 1)]])['needs_pin'], 'type'), ['credit'], 'batas bon');
+    // kesalahan tetap dilempar seperti checkout
+    throws(DomainError::class, fn() => SaleService::quote($c, ['method' => 'cash', 'items' => [item(2, 999)]]), 'Stok');
+    throws(DomainError::class, fn() => SaleService::quote($c, ['method' => 'cash', 'items' => [item(2, '1.5')]]), 'bulat');
+    throws(DomainError::class, fn() => SaleService::quote($c, ['method' => 'cash', 'items' => []]), 'kosong');
+    // quote tidak menghabiskan keranjang tahanan
+    $h = (int) HeldCartService::hold($c, ['items' => [item(2, 1)]])['id'];
+    SaleService::quote($c, ['method' => 'cash', 'held_id' => $h, 'items' => [item(2, 1)]]);
+    eq(Db::one('SELECT COUNT(*) c FROM held_carts WHERE id = ?', [$h])['c'], 1, 'tahanan tetap ada setelah quote');
+    throws(ForbiddenError::class, fn() => SaleService::quote(['id' => 9, 'role' => 'nobody'], ['method' => 'cash', 'items' => [item(2, 1)]]));
+});
+
+t('Konfirmasi password (reauth): salah ditolak, dibatasi 5 kali', function () {
+    [$o, $c] = fixtures();
+    Auth::reauthenticate($o, PASSWORD);
+    for ($i = 0; $i < 5; $i++) {
+        throws(DomainError::class, fn() => Auth::reauthenticate($o, 'salah'), 'Password salah');
+    }
+    throws(TooManyAttempts::class, fn() => Auth::reauthenticate($o, PASSWORD), '15 menit');
+    Auth::reauthenticate($c, PASSWORD); // akun lain tidak ikut terkunci
+});
+
+t('Cadangan database lewat PHP: lengkap, terverifikasi, bisa dipulihkan sama persis (teks aneh, null, desimal), folder dijaga', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    Db::run('UPDATE products SET name = ? WHERE id = 1', ["O'Reilly \"kabel\"\nbaris2 \\ 日本 😀 ; -- x"]);
+    SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(1, '2.5'), item(2, 1)]]);
+    $dir = tmpDir() . '/cad';
+    $b = DbBackup::create(Db::pdo(), $dir, 'Uji Coba!');
+    eq(is_file($b['path']), true, 'berkas ada');
+    eq(preg_match('/^kasirku-\d{8}-\d{6}-ujicoba-[a-f0-9]{16}\.sql$/', $b['file']), 1, 'nama memuat bagian acak: ' . $b['file']);
+    eq($b['tables'] > 20 && $b['rows'] > 5, true, 'tabel dan baris tercatat');
+    eq(str_contains((string) file_get_contents($dir . '/.htaccess'), 'Require all denied'), true, '.htaccess tolak semua');
+    eq(is_file($dir . '/index.html'), true, 'index.html pelindung');
+    eq(count(DbBackup::list($dir)), 1, 'terdaftar');
+    // pulihkan ke database lain, bandingkan isi semua tabel
+    $r = freshPdo('kasirku_restore_test');
+    $r->exec((string) file_get_contents($b['path']));
+    $tables = Db::pdo()->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($tables as $tb) {
+        $a = Db::pdo()->query("CHECKSUM TABLE `$tb`")->fetch(PDO::FETCH_NUM)[1];
+        $z = $r->query("CHECKSUM TABLE `$tb`")->fetch(PDO::FETCH_NUM)[1];
+        if ($a !== $z) {
+            throw new Exception("Isi tabel $tb beda setelah dipulihkan");
+        }
+    }
+    eq($r->query('SELECT name FROM products WHERE id = 1')->fetchColumn(), "O'Reilly \"kabel\"\nbaris2 \\ 日本 😀 ; -- x", 'teks aneh utuh');
+    $r->exec('DROP DATABASE kasirku_restore_test');
+    // berkas terpotong tidak lolos verifikasi
+    $cut = $dir . '/potong.sql';
+    file_put_contents($cut, substr((string) file_get_contents($b['path']), 0, -80));
+    throws(RuntimeException::class, fn() => DbBackup::verify($cut, $b['tables'], $b['rows']), 'Verifikasi');
+    // folder tidak bisa dibuat: error jelas, tanpa sisa berkas
+    $blocker = tmpDir() . '/file';
+    file_put_contents($blocker, 'x');
+    throws(RuntimeException::class, fn() => DbBackup::create(Db::pdo(), $blocker . '/dalam', 'x'), 'Folder cadangan');
+    rmTree($dir);
+});
+
+t('Pembaruan database dari web: hanya Pemilik + password, cadangan wajib, pemeliharaan, kunci, audit, gagal tidak merusak', function () {
+    [$o, $c] = fixtures();
+    $dir = tmpDir() . '/cad';
+    $cfg = ['backup_dir' => $dir];
+    // tidak ada yang tertunda
+    eq(SchemaGuard::outdated(), false, 'instalasi baru dari schema.sql sudah tercatat semua');
+    eq(SchemaGuard::writeBlock(), null, 'boleh menulis');
+    $none = SystemService::migrate($o, PASSWORD, $cfg);
+    eq([$none['applied'], $none['backup']], [[], null], 'tidak ada yang tertunda: tanpa cadangan');
+    eq(is_dir($dir), false, 'folder cadangan tidak dibuat bila tidak perlu');
+
+    // buat keadaan "tertinggal": migrasi 005 belum jalan
+    Db::run("DELETE FROM schema_migrations WHERE version = '005'");
+    Db::run("DELETE FROM settings WHERE k = 'held_expire_days'");
+    Settings::flush();
+    eq(SchemaGuard::outdated(), true, 'tertinggal terdeteksi');
+    eq(SchemaGuard::writeBlock()['code'], 'db_outdated', 'operasi tulis diblokir');
+    eq(SystemService::status()['ok'], false, 'status publik');
+    $plan = SystemService::plan($o, $cfg);
+    eq([$plan['outdated'], array_column($plan['pending'], 'version'), $plan['pending'][0]['statements']], [true, ['005'], 1], 'daftar migrasi yang akan jalan');
+    throws(ForbiddenError::class, fn() => SystemService::plan($c, $cfg), 'Pemilik');
+    throws(ForbiddenError::class, fn() => SystemService::migrate($c, PASSWORD, $cfg), 'Pemilik');
+    throws(DomainError::class, fn() => SystemService::migrate($o, 'salah-sandi', $cfg), 'Password salah');
+    eq([SchemaGuard::outdated(), is_dir($dir)], [true, false], 'ditolak: tidak ada cadangan, tidak ada migrasi');
+
+    // cadangan gagal -> migrasi TIDAK dimulai
+    $blocker = tmpDir() . '/file';
+    file_put_contents($blocker, 'x');
+    throws(DomainError::class, fn() => SystemService::migrate($o, PASSWORD, ['backup_dir' => $blocker . '/x']), 'Cadangan database GAGAL');
+    eq(SchemaGuard::outdated(), true, 'tetap tertinggal (tidak dijalankan)');
+    eq(SchemaGuard::maintenanceUntil(), null, 'pemeliharaan tidak pernah dinyalakan');
+    eq(count(audits('db_backup_failed')), 1, 'kegagalan cadangan tercatat');
+    eq(count(audits('db_migrate_start')), 0, 'migrasi tidak dimulai');
+
+    // kunci dipegang sesi lain -> ditolak
+    $other = otherConn();
+    $other->query("SELECT GET_LOCK('kasirku_migrate', 1)")->fetchAll();
+    throws(DomainError::class, fn() => SystemService::migrate($o, PASSWORD, $cfg), 'sedang berjalan');
+    $other->query("SELECT RELEASE_LOCK('kasirku_migrate')")->fetchAll();
+    eq(is_dir($dir), false, 'ditolak karena kunci: tanpa cadangan');
+
+    // migrasi gagal di tengah (pengaturan sudah ada -> INSERT duplikat): cadangan tersimpan, pemeliharaan padam, tetap tertinggal
+    Db::run("INSERT INTO settings (k, v) VALUES ('held_expire_days', '7')");
+    throws(DomainError::class, fn() => SystemService::migrate($o, PASSWORD, $cfg), 'GAGAL');
+    eq(count(DbBackup::list($dir)), 1, 'cadangan sebelum pembaruan tersimpan');
+    eq(SchemaGuard::maintenanceUntil(), null, 'pemeliharaan dipadamkan setelah gagal');
+    eq(SchemaGuard::outdated(), true, 'tetap tertinggal');
+    eq(count(audits('db_migrate_failed')), 1, 'kegagalan tercatat');
+    eq(Db::one('SELECT GET_LOCK(?, 0) g', ['kasirku_migrate'])['g'], 1, 'kunci sudah dilepas setelah gagal');
+    Db::one("SELECT RELEASE_LOCK('kasirku_migrate') r");
+
+    // berhasil
+    Db::run("DELETE FROM settings WHERE k = 'held_expire_days'");
+    $ok = SystemService::migrate($o, PASSWORD, $cfg);
+    eq($ok['applied'], ['005'], 'migrasi dijalankan');
+    eq(Settings::str('held_expire_days'), '7', 'efek migrasi ada');
+    eq(SchemaGuard::outdated(), false, 'tidak tertinggal lagi');
+    eq(SchemaGuard::writeBlock(), null, 'boleh menulis lagi');
+    eq(count(DbBackup::list($dir)), 2, 'satu cadangan per percobaan yang sampai tahap cadangan');
+    eq(DbBackup::list($dir)[0]['file'], $ok['backup']['file'], 'cadangan terbaru = yang dilaporkan');
+    foreach (['db_backup', 'db_migrate_start', 'db_migrate_done'] as $a) {
+        eq(count(audits($a)) >= 1, true, "audit $a");
+    }
+    eq(SystemService::migrate($o, PASSWORD, $cfg)['applied'], [], 'ulang: tidak ada yang tertunda');
+    rmTree($dir);
+});
+
+t('Mode pemeliharaan: menolak operasi tulis dengan pesan jelas, berakhir sendiri, tidak bocor ke klien', function () {
+    fixtures();
+    eq(SchemaGuard::writeBlock(), null);
+    SchemaGuard::setMaintenance(60);
+    $b = SchemaGuard::writeBlock();
+    eq($b['code'], 'maintenance', 'kode');
+    eq(str_contains($b['message'], 'diperbarui'), true, 'pesan bahasa Indonesia yang jelas');
+    eq(isset(Settings::publicAll()['maintenance_until']), false, 'penanda internal tidak ikut ke klien');
+    SchemaGuard::setMaintenance(null);
+    eq(SchemaGuard::writeBlock(), null, 'padam');
+    Db::run("UPDATE settings SET v = ? WHERE k = 'maintenance_until'", [date('Y-m-d H:i:s', strtotime('-1 minute'))]);
+    eq(SchemaGuard::writeBlock(), null, 'kedaluwarsa sendiri (proses mati di tengah jalan tidak mengunci selamanya)');
+});
+
+t('schema.sql mencatat semua migrasi (instalasi baru tidak dianggap tertinggal); jalankan tools/sync-schema.php bila menambah migrasi', function () {
+    fixtures();
+    $rows = Db::all('SELECT version, name, checksum FROM schema_migrations ORDER BY version');
+    $files = array_map(fn($f) => ['version' => $f['version'], 'name' => $f['name'], 'checksum' => $f['checksum']], Migrator::files(__DIR__ . '/../database/migrations'));
+    eq($rows, $files, 'catatan di schema.sql = berkas migrasi (checksum sama)');
 });
 
 $failed = 0;

@@ -33,6 +33,7 @@ final class Maintenance
             'idempotency_keys' => Db::run('DELETE FROM idempotency_keys WHERE created_at < ?', [$now->modify('-' . self::IDEMPOTENCY_KEEP_DAYS . ' days')->format('Y-m-d H:i:s')]),
             'sessions' => Db::run('DELETE FROM sessions WHERE expires_at < ?', [$now->format('Y-m-d H:i:s')]),
             'login_attempts' => Db::run('DELETE FROM login_attempts WHERE created_at < ?', [$now->modify('-1 day')->format('Y-m-d H:i:s')]),
+            'held_carts' => HeldCartService::purgeExpired(),
         ];
     }
 }

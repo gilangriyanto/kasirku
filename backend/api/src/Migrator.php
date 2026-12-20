@@ -112,14 +112,30 @@ final class Migrator
         }
     }
 
+    private const TABLE_SQL = 'CREATE TABLE %s schema_migrations (
+  version CHAR(3) NOT NULL PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  checksum CHAR(64) NOT NULL,
+  applied_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+
+    /**
+     * Pernyataan SQL untuk akhir schema.sql: tabel schema_migrations + catatan semua migrasi yang ada (checksum sama
+     * dengan yang dihitung runner). Instalasi baru dari schema.sql lalu dianggap sudah memakai semua migrasi.
+     */
+    public static function schemaBlock(string $dir): string
+    {
+        $out = sprintf(self::TABLE_SQL, '') . ";\n";
+        $vals = [];
+        foreach (self::files($dir) as $f) {
+            $vals[] = sprintf("  ('%s', '%s', '%s', NOW())", $f['version'], $f['name'], $f['checksum']);
+        }
+        return str_replace('TABLE  schema', 'TABLE schema', $out) . ($vals ? "INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES\n" . implode(",\n", $vals) . ";\n" : '');
+    }
+
     private static function ensureTable(\PDO $pdo): void
     {
-        $pdo->exec('CREATE TABLE IF NOT EXISTS schema_migrations (
-            version CHAR(3) NOT NULL PRIMARY KEY,
-            name VARCHAR(100) NOT NULL,
-            checksum CHAR(64) NOT NULL,
-            applied_at DATETIME NOT NULL
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+        $pdo->exec(sprintf(self::TABLE_SQL, 'IF NOT EXISTS'));
     }
 
     private static function record(\PDO $pdo, array $f): void

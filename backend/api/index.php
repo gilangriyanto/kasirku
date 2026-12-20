@@ -16,6 +16,8 @@ use Kasirku\ForbiddenError;
 use Kasirku\Permissions;
 use Kasirku\PurchaseService;
 use Kasirku\SaleService;
+use Kasirku\SchemaGuard;
+use Kasirku\SystemService;
 use Kasirku\Maintenance;
 use Kasirku\MasterService;
 use Kasirku\PinRequiredError;
@@ -107,7 +109,10 @@ try {
     // ---- daftar endpoint: [metode, pola, handler(user, params, body)] ----
     $routes = [
         ['POST', '#^auth/login$#', null],
-        ['GET', '#^auth/me$#', fn($u) => ['user' => $u, 'shift' => ShiftService::activeFor($u['id'])]],
+        ['GET', '#^auth/me$#', fn($u) => ['user' => $u, 'shift' => ShiftService::activeFor($u['id']), 'system' => SystemService::status()]],
+        ['GET', '#^system/status$#', null],
+        ['GET', '#^system/plan$#', fn($u) => SystemService::plan($u, $cfg)],
+        ['POST', '#^system/migrate$#', null],
         ['POST', '#^auth/logout$#', null],
         ['POST', '#^auth/password$#', null],
 
@@ -153,11 +158,13 @@ try {
         ['POST', '#^users/(\d+)$#', fn($u, $p, $b) => UserService::update($u, (int) $p[0], $b)],
         ['POST', '#^users/(\d+)/password$#', fn($u, $p, $b) => UserService::resetPassword($u, (int) $p[0], (string) ($b['password'] ?? ''))],
         ['POST', '#^users/(\d+)/active$#', fn($u, $p, $b) => UserService::setActive($u, (int) $p[0], (bool) ($b['active'] ?? false))],
+        ['GET', '#^shifts/summary$#', fn($u) => ShiftService::summary($u)],
         ['GET', '#^shifts/active$#', fn($u) => ['shift' => ShiftService::activeFor($u['id'])]],
         ['POST', '#^shifts/open$#', fn($u, $p, $b) => ShiftService::open($u, $b['opening_cash'] ?? null)],
         ['POST', '#^shifts/close$#', fn($u, $p, $b) => ShiftService::close($u, $b['counted_cash'] ?? null)],
 
         ['POST', '#^sales$#', fn($u, $p, $b) => SaleService::checkout($u, $b)],
+        ['POST', '#^sales/quote$#', null],
         ['GET', '#^sales/(\d+)$#', function ($u, $p) {
             Permissions::require($u, 'sale.read');
             return SaleService::get((int) $p[0]) ?? throw new DomainError('Transaksi tidak ditemukan.');
@@ -220,6 +227,10 @@ try {
         respond(200, ['data' => ['user' => $user]]);
     }
 
+    if ($path === 'system/status') {
+        respond(200, ['data' => SystemService::status()]);
+    }
+
     $user = Auth::currentUser();
     if ($user === null) {
         throw new AuthError('Silakan login terlebih dahulu.');
@@ -241,6 +252,18 @@ try {
     // Akun dengan password awal wajib menggantinya dulu
     if ($user['must_change_password'] && $path !== 'auth/me') {
         respond(403, ['error' => 'Anda harus mengganti password terlebih dahulu.', 'code' => 'must_change_password']);
+    }
+
+    // Database tertinggal dari kode / sedang dimigrasi: tolak SEMUA operasi tulis (kecuali menjalankan pembaruannya sendiri).
+    if ($method !== 'GET' && $path !== 'system/migrate' && ($block = SchemaGuard::writeBlock()) !== null) {
+        respond(503, ['error' => $block['message'], 'code' => $block['code']]);
+    }
+    if ($path === 'system/migrate') {
+        respond(200, ['data' => SystemService::migrate($user, (string) ($body['password'] ?? ''), $cfg)]);
+    }
+    if ($path === 'sales/quote') {
+        // hitung ulang saja, tidak menyimpan apa pun: tidak memakai Idempotency-Key
+        respond(200, ['data' => SaleService::quote($user, $body)]);
     }
 
     $handler = $routes[$matched][2];

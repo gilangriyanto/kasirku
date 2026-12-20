@@ -130,3 +130,15 @@ Hasilnya sama; aman dijalankan bersamaan dengan pembersihan otomatis.
 | `GET audit?user_id,action,entity,entity_id,from,to,page,per_page` , `GET audit/actions` | audit log terbaru dulu (maks 200 per halaman) |
 
 Definisi angka laporan ada di `docs/DECISIONS.md` ("Laporan"). Ukur kecepatan pada data besar: `KASIRKU_TEST_DB_NAME=kasirku_test php backend/tests/perf.php --sales=50000` (MENGHAPUS isi database tes).
+
+### Endpoint tambahan Langkah 3A
+
+| Endpoint | Keterangan |
+|---|---|
+| `POST sales/quote` | hitung ulang keranjang di server (sama dengan checkout, tidak menyimpan; tanpa Idempotency-Key). Respons memuat total/diskon/PPN/pembulatan/baris + `warnings` + `needs_pin` |
+| `GET shifts/summary` | transaksi kasir di shift berjalan (tanpa uang yang diharapkan) |
+| `GET system/status` (tanpa login) | `{ok, code, message}`; `code` = `db_outdated` / `maintenance` |
+| `GET system/plan` (Pemilik) | migrasi yang akan dijalankan, cadangan terakhir |
+| `POST system/migrate` `{password}` (Pemilik) | cadangan wajib -> pemeliharaan -> migrasi; tidak memakai Idempotency-Key (DDL) tetapi dijaga kunci `GET_LOCK` |
+
+Semua POST selain `auth/*`, `system/migrate`, dan `sales/quote` tetap wajib `Idempotency-Key`. Bila database tertinggal/pemeliharaan, POST ditolak 503 (`db_outdated` / `maintenance`). `auth/me` memuat `system`.

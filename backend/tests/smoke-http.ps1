@@ -1,4 +1,4 @@
-# Smoke test lapisan HTTP (router, cookie, CSRF, hak akses). MENGHAPUS & MEMBUAT ULANG database kasirku_test.
+﻿# Smoke test lapisan HTTP (router, cookie, CSRF, hak akses). MENGHAPUS & MEMBUAT ULANG database kasirku_test.
 # Pakai:  powershell -File backend\tests\smoke-http.ps1 -Repo <folder repo>
 # Tanpa -Base: memakai server bawaan PHP. Dengan -Base /api -Port 8098: memakai server web yang sudah berjalan.
 param([string]$Repo, [int]$Port = 8099, [string]$Base = "")
@@ -196,6 +196,41 @@ try {
   Check 'audit log Pemilik -> 200 terfilter' ($r.Code -eq 200 -and $r.Json.data.total -ge 1 -and $r.Json.data.rows[0].action -eq 'sale_create')
   $r = Call GET '/audit/actions' $null $null $ow
   Check 'daftar jenis aksi audit' ($r.Code -eq 200 -and $r.Json.data -contains 'sale_create')
+  "== Langkah 3A: quote, ringkasan shift, status sistem, pembaruan database"
+  $r = Call POST '/sales/quote' @{ method = 'cash'; items = @(@{ product_id = 1; qty = 2 }) } $kc $ks 'none'
+  Check 'quote tanpa Idempotency-Key diterima (hanya hitung) dan total dari server' ($r.Code -eq 200 -and $r.Json.data.total -eq 50000 -and -not $r.Json.data.invoice_no) $r.Text
+  $r = Call POST '/sales/quote' @{ method = 'cash'; items = @(@{ product_id = 1; qty = 999 }) } $kc $ks
+  Check 'quote stok kurang -> 422 pesan Indonesia' ($r.Code -eq 422 -and $r.Json.error -match 'Stok')
+  $r = Call POST '/sales/quote' @{ method = 'cash'; items = @(@{ product_id = 1; qty = 1 }) } $null $ks
+  Check 'quote tanpa CSRF -> 403' ($r.Code -eq 403)
+  $r = Call GET '/shifts/summary' $null $null $ks
+  Check 'ringkasan shift kasir: daftar transaksi, tanpa uang diharapkan' ($r.Code -eq 200 -and $r.Json.data.count -ge 1 -and $r.Text -notmatch 'expected|opening') $r.Text
+  $r = Call GET '/system/status'
+  Check 'status sistem publik (tanpa login)' ($r.Code -eq 200 -and $r.Json.data.ok -eq $true)
+  $r = Call GET '/auth/me' $null $null $ks
+  Check 'auth/me memuat status sistem' ($r.Code -eq 200 -and $r.Json.data.system.ok -eq $true)
+  $r = Call GET '/system/plan' $null $null $ks
+  Check 'kasir membuka rencana pembaruan -> 403' ($r.Code -eq 403)
+  $r = Call POST '/system/migrate' @{ password = 'Sandi-Kasir-1' } $kc $ks
+  Check 'kasir menjalankan pembaruan -> 403' ($r.Code -eq 403)
+  mysql -u root kasirku_test -e "DELETE FROM schema_migrations WHERE version='005'; DELETE FROM settings WHERE k='held_expire_days';"
+  $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 1 }) } $kc $ks
+  Check 'database tertinggal: operasi tulis -> 503 db_outdated' ($r.Code -eq 503 -and $r.Json.code -eq 'db_outdated' -and $r.Json.error -match 'Database perlu diperbarui') $r.Text
+  $r = Call GET '/auth/me' $null $null $ks
+  Check 'database tertinggal: membaca tetap bisa, status memberi tahu frontend' ($r.Code -eq 200 -and $r.Json.data.system.code -eq 'db_outdated')
+  $r = Call GET '/system/status'
+  Check 'status publik menampilkan db_outdated' ($r.Json.data.ok -eq $false -and $r.Json.data.code -eq 'db_outdated')
+  $r = Call GET '/system/plan' $null $null $ow
+  Check 'Pemilik melihat daftar migrasi yang akan jalan' ($r.Code -eq 200 -and $r.Json.data.pending[0].version -eq '005') $r.Text
+  $r = Call POST '/system/migrate' @{ password = 'salah-sekali' } $csrf $ow
+  Check 'pembaruan dengan password salah -> 422' ($r.Code -eq 422 -and $r.Json.error -match 'Password salah')
+  $r = Call POST '/system/migrate' @{ password = 'Sandi-Baru-99' } $csrf $ow
+  Check 'pembaruan Pemilik + password -> 200, cadangan dibuat, migrasi 005 jalan' ($r.Code -eq 200 -and $r.Json.data.applied -contains '005' -and $r.Json.data.backup.file -match '^kasirku-.*\.sql$') $r.Text
+  $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 1 }) } $kc $ks
+  Check 'setelah pembaruan: transaksi normal lagi' ($r.Code -eq 200) $r.Text
+  $bk = Get-ChildItem (Join-Path $Repo 'kasirku-backups') -Filter 'kasirku-*.sql' -ErrorAction SilentlyContinue | Select-Object -First 1
+  Check 'berkas cadangan ada di folder cadangan' ($null -ne $bk)
+  if ($bk) { $x = $null; try { $x = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/kasirku-backups/$($bk.Name)" -UseBasicParsing } catch { }; Check 'cadangan tidak terjangkau dari web (tidak berisi SQL)' ($null -eq $x -or $x.Content -notmatch 'CREATE TABLE') }
   "== Logout"
   $r = Call POST '/auth/logout' $null $csrf $ow
   Check 'logout -> 200' ($r.Code -eq 200)

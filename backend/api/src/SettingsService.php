@@ -69,6 +69,11 @@ final class SettingsService
                     throw new DomainError('Tempo bon harus 0 sampai 365 hari.');
                 }
                 $v = (string) (int) $v;
+            } elseif ($k === 'held_expire_days') {
+                if (!is_numeric($v) || (int) $v != $v || $v < 0 || $v > 365) {
+                    throw new DomainError('Masa berlaku transaksi ditahan harus 0 sampai 365 hari (0 = tidak pernah kedaluwarsa).');
+                }
+                $v = (string) (int) $v;
             } elseif ($k === 'bon_overdue_policy') {
                 if (!in_array($v, ['warn', 'block', 'pin'], true)) {
                     throw new DomainError('Kebijakan bon lewat jatuh tempo harus warn (peringatan), block (blokir), atau pin (butuh PIN Pemilik).');

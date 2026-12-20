@@ -18,13 +18,33 @@ php backend/tools/migrate.php --baseline   # database lama dari schema.sql sebel
 
 **Selalu backup database dulu** (phpMyAdmin > Export).
 
-## Usulan menjalankan di shared hosting tanpa SSH (BELUM diimplementasikan, menunggu keputusan pemilik proyek)
+## Menjalankan di shared hosting tanpa SSH (diputuskan pemilik proyek: opsi A + D, SUDAH diimplementasikan)
 
-| Opsi | Cara | Risiko |
-|---|---|---|
-| **A. Tombol "Perbarui database" di Pengaturan (Pemilik)** | Endpoint `POST system/migrate` hanya Pemilik, memakai runner yang sama; menampilkan hasil per migrasi. | Permintaan web bisa kena batas waktu PHP pada migrasi besar; DDL tidak bisa rollback sehingga migrasi setengah jalan butuh perbaikan manual; endpoint yang mengubah skema ada di aplikasi (dibatasi Pemilik + CSRF + idempotency + tercatat di audit, dan hanya menjalankan berkas yang ikut ter-deploy). Lupa backup = tidak bisa kembali. |
-| **B. Berkas satu kali `migrate-web.php` + token rahasia** | Unggah, buka sekali dengan token, lalu hapus. | Berkas yang bisa mengubah database tergeletak di web selama diunggah; token bocor = bahaya. Tidak disarankan. |
-| **C. Cron sekali jalan (cPanel > Cron Jobs)** | Jadwalkan `php .../tools/migrate.php` beberapa menit ke depan, lalu hapus cron-nya. | Tidak ada umpan balik hasil kecuali log; tergantung hosting menyediakan cron + path PHP yang benar. |
-| **D. Manual lewat phpMyAdmin** | Tempel isi berkas `NNN_*.sql` di tab SQL, lalu tambahkan baris di `schema_migrations`. | Rawan salah/lupa mencatat; cocok hanya untuk darurat. |
+### A. Tombol "Perbarui database" (Pengaturan > Pembaruan database, khusus Pemilik)
 
-**Rekomendasi:** A untuk pemakaian rutin (Pemilik melihat status dan hasilnya, ada prasyarat "backup dulu" yang ditampilkan jelas) dengan D sebagai cadangan darurat. Menunggu keputusan Anda sebelum membuat endpoint A.
+1. Pemilik membuka halaman itu: daftar migrasi yang akan dijalankan tampil lebih dulu (`GET system/plan`).
+2. Pemilik memasukkan **password akunnya lagi** (dibatasi 5 salah per 15 menit) lalu mengonfirmasi (`POST system/migrate`).
+3. Server: mengambil kunci `GET_LOCK` (tidak bisa jalan dua kali bersamaan) -> **membuat cadangan database lewat PHP** (tanpa `exec`/`mysqldump`) -> **bila cadangan gagal, migrasi TIDAK dijalankan** -> menyalakan mode pemeliharaan -> menjalankan migrasi -> mematikan mode pemeliharaan (juga saat gagal) -> melepas kunci.
+4. Semua tahap tercatat di audit log: `db_backup`, `db_backup_failed`, `db_migrate_start`, `db_migrate_done`, `db_migrate_failed`.
+
+**Database tertinggal dari kode**: bila ada migrasi di kode yang belum tercatat di `schema_migrations`, API menolak SEMUA operasi tulis (HTTP 503, kode `db_outdated`, pesan "Database perlu diperbarui...") dan frontend menampilkan banner "Database perlu diperbarui, hubungi Pemilik". Membaca tetap diizinkan. **Selama pemeliharaan** operasi tulis ditolak dengan kode `maintenance` ("Sistem sedang diperbarui..."); penanda pemeliharaan berakhir sendiri setelah 15 menit bila proses mati di tengah jalan. `GET system/status` (tanpa login) dan `auth/me` memuat statusnya.
+
+**Cadangan**: berkas `kasirku-YYYYMMDD-HHMMSS-<tag>-<16 hex acak>.sql` di folder `backup_dir` (config.php). Bawaan: folder `kasirku-backups` di sebelah folder kode (di hosting: satu tingkat DI ATAS `public_html` bila kode ada di `public_html/api`; sebaiknya isi `backup_dir` ke path di luar `public_html`). Folder dijaga `.htaccess` "tolak semua" + `index.html` kosong; izin berkas 0600. Isinya satu snapshot InnoDB yang konsisten; jumlah baris per tabel diverifikasi dan berkas diakhiri penanda selesai (kalau tidak cocok, berkas dihapus dan migrasi tidak jalan). Cadangan lama TIDAK dihapus otomatis: bersihkan sesekali lewat File Manager.
+
+**Memulihkan cadangan** (bila migrasi gagal atau data rusak): cPanel > phpMyAdmin > pilih database > Import > pilih berkas `.sql` dari folder cadangan (unduh dulu lewat File Manager/FTP). Berkas memuat `DROP TABLE IF EXISTS` + `CREATE TABLE` + data, jadi menimpa isi database dengan keadaan saat cadangan dibuat.
+
+Keterbatasan yang jujur: DDL MySQL tidak bisa di-rollback. Bila migrasi gagal di tengah, sebagian pernyataannya bisa sudah berlaku; database tetap ditandai tertinggal (operasi tulis ditolak) dan cadangan sebelum pembaruan tersedia untuk dipulihkan. Permintaan web bisa kena batas waktu PHP pada database yang sangat besar (cadangan memakai `set_time_limit(0)` bila diizinkan hosting).
+
+### D. Skrip CLI / cron (cadangan, untuk pengembang atau hosting dengan cron)
+
+```powershell
+php backend/tools/backup.php        # cadangan sekarang
+php backend/tools/migrate.php       # cadangan otomatis, lalu migrasi (tambahkan --no-backup untuk melewati; tidak disarankan)
+```
+
+Di cPanel > Cron Jobs: jadwalkan `php /home/USER/path/backend/tools/migrate.php` sekali beberapa menit ke depan, lalu hapus cron-nya.
+
+### Instalasi baru dan menambah migrasi
+
+- `schema.sql` berakhir dengan blok `schema_migrations` (dibuat `php backend/tools/sync-schema.php`) yang mencatat semua migrasi yang ada, sehingga instalasi baru dari `schema.sql` TIDAK dianggap tertinggal. **Setiap kali menambah migrasi: jalankan `sync-schema.php`** (tes `schema.sql mencatat semua migrasi` gagal bila lupa).
+- Database lama yang dibuat dari `schema.sql` SEBELUM Langkah 3A (belum punya tabel `schema_migrations`): jalankan `php backend/tools/migrate.php --baseline` (menandai 001 selesai, lalu menjalankan sisanya). Bila database itu dibuat dari `schema.sql` versi terbaru sebelum blok ini ada (sudah memuat kolom migrasi 002-004), minta pengembang menandai migrasi yang sudah berlaku secara manual -- jangan menjalankan ulang.

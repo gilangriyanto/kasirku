@@ -72,7 +72,7 @@ Kunci pengaturan (diubah Pemilik lewat `POST settings`, tercatat sebelum/sesudah
 
 - Disimpan di server (tabel `held_carts`) per kasir; Pemilik melihat dan boleh membuang semua. Maksimal 20 per kasir (batas pengaman, bukan aturan toko). Kasir lain tidak bisa melihat atau membuka tahanan orang lain.
 - Menahan tidak mengurangi stok dan tidak mengunci harga. Saat dilanjutkan harga DIHITUNG ULANG; produk nonaktif dikeluarkan dari keranjang dengan peringatan, harga berubah dan stok kurang hanya peringatan (bukan error). Yang menentukan tetap checkout saat dibayar.
-- Tahanan tidak kedaluwarsa otomatis (belum ada keputusan); Pemilik dapat membuangnya.
+- Tahanan kedaluwarsa otomatis setelah 7 hari (pengaturan `held_expire_days`; lihat keputusan pemilik di bagian akhir); Pemilik juga dapat membuangnya.
 
 ## Laporan dan dashboard (Langkah C2-C3)
 
@@ -96,3 +96,10 @@ UTF-8 dengan BOM, pemisah `;` (Excel Indonesia), CRLF, angka tanpa pemisah ribua
 ## Performa laporan (Langkah C7)
 
 Diukur dengan `backend/tests/perf.php`: 50.000 faktur setahun (~150.000 item, 4.400 retur, 25.000 catatan kas, 2.000 produk) di MariaDB 10.11 laptop pengembangan. Sebelum indeks: laba kotor 3,4 dtk, piutang 0,9 dtk, dashboard 1,2 dtk. Sesudah migrasi 004 dan perbaikan (laporan laba tidak lagi menjalankan agregasi dua kali): semua laporan di bawah 1,5 dtk (laba kotor 1,4 dtk; produk terlaris 0,95 dtk; lainnya <0,6 dtk). Harga: indeks tambahan membuat tulis data sedikit lebih lambat dan memakai ruang disk (puluhan MB untuk 50.000 faktur). Belum diukur di shared hosting sungguhan.
+
+## Keputusan pemilik proyek (setelah Bagian C, Desember 2026)
+
+- **Migrasi di hosting**: opsi A (tombol "Perbarui database", khusus Pemilik, password ulang, daftar migrasi tampil dulu, cadangan lewat PHP WAJIB sukses, mode pemeliharaan, kunci anti-ganda, audit log) + opsi D (skrip CLI/cron). Database tertinggal dari kode = operasi tulis ditolak + banner di frontend. Detail di `docs/MIGRASI.md`.
+- **Transaksi ditahan kedaluwarsa otomatis** setelah **7 hari** (pengaturan `held_expire_days`, 0 = tidak pernah; Pemilik mengubah). Yang kedaluwarsa tidak tampil dan tidak bisa dilanjutkan; dibersihkan oleh pembersihan berkala. Keranjang yang sudah terlanjur dibuka lalu dibayar setelah lewat batas tetap sah.
+- **Kasir mendapat ringkasan shift sendiri** (`GET shifts/summary`): daftar transaksinya di shift berjalan (untuk cetak ulang struk), **tanpa** uang tunai yang diharapkan, tanpa total per metode. **Tutup shift = blind count**: kasir memasukkan hitungan fisik lebih dulu; barulah server mengembalikan yang diharapkan dan selisihnya.
+- **Hitung ulang di server (`POST sales/quote`)** (usulan teknis untuk memenuhi "frontend tidak menghitung angka final"): menjalankan aturan checkout yang sama persis lalu membatalkannya (tidak menyimpan apa pun, tidak memakai nomor faktur, tanpa Idempotency-Key). Tindakan yang butuh PIN dikembalikan di `needs_pin`; kesalahan (stok kurang dll.) dilempar seperti checkout.
