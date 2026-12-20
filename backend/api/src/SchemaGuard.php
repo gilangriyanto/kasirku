@@ -12,7 +12,7 @@ final class SchemaGuard
 {
     public static function dir(): string
     {
-        return dirname(__DIR__, 2) . '/database/migrations';
+        return \kasirku_migrations_dir();
     }
 
     /** @return list<array{version:string,name:string,file:string}> semua migrasi yang ada di kode, urut */

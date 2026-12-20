@@ -9,6 +9,7 @@ import {
   shot,
   sql,
   stockOf,
+  API_BASE,
 } from "./helpers";
 
 test.beforeEach(() => resetDb());
@@ -130,6 +131,6 @@ test("Opname: hitungan bukan angka ditolak; Kasir tidak boleh membuka Stok", asy
   await login(page, KASIR);
   await page.goto("/stok");
   await expect(page).not.toHaveURL(/\/stok$/);
-  const r = await page.request.get("http://127.0.0.1:8188/api/stock/counts");
+  const r = await page.request.get(`${API_BASE}/api/stock/counts`);
   expect([401, 403]).toContain(r.status());
 });

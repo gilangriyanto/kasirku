@@ -13,9 +13,13 @@ fs.mkdirSync(tmp, { recursive: true });
 const configPath = path.join(tmp, "config.php");
 fs.writeFileSync(
   configPath,
-  `<?php return ['db'=>['host'=>'127.0.0.1','port'=>3306,'name'=>'${E2E_DB}','user'=>'root','pass'=>''],'debug'=>false];\n`,
+  `<?php return ['db'=>['host'=>'127.0.0.1','port'=>3306,'name'=>'${E2E_DB}','user'=>'root','pass'=>''],'debug'=>false];
+`,
 );
 process.env["KASIRKU_CONFIG"] = configPath;
+
+// Mode paket (E2E_BASE_URL diisi): tes dijalankan ke hasil build yang disajikan Apache, tanpa Vite/PHP bawaan.
+const PAKET = process.env["E2E_BASE_URL"];
 
 export default defineConfig({
   testDir: "e2e",
@@ -29,26 +33,28 @@ export default defineConfig({
   outputDir: "e2e/.tmp/results",
   globalSetup: "./e2e/global-setup.ts",
   use: {
-    baseURL: `http://localhost:${WEB_PORT}`,
+    baseURL: PAKET ?? `http://localhost:${WEB_PORT}`,
     viewport: { width: 1366, height: 800 },
     locale: "id-ID",
     timezoneId: "Asia/Jakarta",
     trace: "off",
   },
-  webServer: [
-    {
-      command: `php -S 127.0.0.1:${API_PORT} -t backend`,
-      url: `http://127.0.0.1:${API_PORT}/api/system/status`,
-      env: { KASIRKU_CONFIG: configPath },
-      reuseExistingServer: false,
-      timeout: 30_000,
-    },
-    {
-      command: `npx vite dev --port ${WEB_PORT} --strictPort`,
-      url: `http://localhost:${WEB_PORT}/login`,
-      env: { KASIRKU_API_TARGET: `http://127.0.0.1:${API_PORT}` },
-      reuseExistingServer: false,
-      timeout: 120_000,
-    },
-  ],
+  webServer: PAKET
+    ? []
+    : [
+        {
+          command: `php -S 127.0.0.1:${API_PORT} -t backend`,
+          url: `http://127.0.0.1:${API_PORT}/api/system/status`,
+          env: { KASIRKU_CONFIG: configPath },
+          reuseExistingServer: false,
+          timeout: 30_000,
+        },
+        {
+          command: `npx vite dev --port ${WEB_PORT} --strictPort`,
+          url: `http://localhost:${WEB_PORT}/login`,
+          env: { KASIRKU_API_TARGET: `http://127.0.0.1:${API_PORT}` },
+          reuseExistingServer: false,
+          timeout: 120_000,
+        },
+      ],
 });

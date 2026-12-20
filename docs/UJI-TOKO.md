@@ -17,7 +17,7 @@ Yang bisa diotomatiskan akan dijadikan tes (backend: `backend/tests/run.php`). K
 | 11 | Tutup shift: selisih laci benar, transaksi shift terkunci. | sebagian (selisih laci dites; penguncian transaksi belum) |
 | 12 | Opname: ada penjualan saat menghitung, stok akhir tetap benar. | **otomatis** (run.php + e2e `stok.e2e.ts`: penjualan saat menghitung, stok akhir = stok sekarang + selisih) |
 | 13 | Struk rapi di 58mm dan 80mm, cetak ulang berlabel "SALINAN". | sebagian (foto layar 58mm/80mm dicek mata; cetak ulang berlabel "SALINAN" dites e2e; cetak ke printer termal belum) |
-| 14 | Backup dibuat, database dihapus, restore berhasil, data utuh. | belum (manual) |
+| 14 | Backup dibuat, database dihapus, restore berhasil, data utuh. | ya (otomatis: tes backend "UJI-TOKO 14" + bukti XAMPP Langkah 4; restore via phpMyAdmin asli di hosting masih manual) |
 | 15 | PPN aktif dan nonaktif: total dan struk benar. | sebagian (PPN aktif ada di Fase 0) |
 | 16 | Impor 500 produk dari CSV: pratinjau menunjukkan baris salah + alasan, baru tersimpan setelah konfirmasi; satu baris salah = tidak ada yang tersimpan. | **otomatis** (run.php: 4 tes CSV; smoke-http) |
 | 17 | Pemilik terakhir tidak bisa dinonaktifkan/diturunkan, walau dua Pemilik saling menurunkan bersamaan. | **otomatis** (run.php: 2 tes Pengguna) |
@@ -41,7 +41,7 @@ Yang bisa diotomatiskan akan dijadikan tes (backend: `backend/tests/run.php`). K
 
 ## Yang masih manual atau belum (jujur)
 
-- **14 Backup/restore**: belum, manual (butuh mysqldump di hosting; dicoba saat deploy, Langkah 4).
+- **14 Backup/restore**: terbukti di XAMPP (PHP murni, tanpa mysqldump): cadangan, hapus database, `restore.php`, checksum semua tabel sama, login jalan. Di hosting asli dicoba saat deploy.
 - **25 Buka CSV di Excel**: manual (format sudah dites otomatis).
 - **13 Cetak ke printer termal fisik**: manual (tampilan 58/80 mm sudah dicek di layar).
 - **11 Penguncian transaksi setelah tutup shift**: sebagian (selisih dites; penguncian belum).

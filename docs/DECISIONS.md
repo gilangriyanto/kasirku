@@ -121,3 +121,15 @@ Diukur dengan `backend/tests/perf.php`: 50.000 faktur setahun (~150.000 item, 4.
 ## Langkah 3C
 - Semua pengaturan di atas dapat diubah Pemilik dari halaman Pengaturan (nilai awal tidak berubah). Kunci yang diatur di layar: store_name, address, phone, footer, logo, show_logo, paper, tax_enabled, tax_rate, rounding, cashier_return, cashier_void, cashier_max_discount_pct, cashier_add_customer, cashier_see_all_history, require_shift, require_transfer_ref, bon_due_days, bon_overdue_policy, held_expire_days, group_discount_{umum,teknisi,kontraktor}. Tidak ada aturan bisnis baru yang ditetapkan di 3C.
 - Logo: PNG/JPEG/WebP/GIF maksimal 200 KB (SVG ditolak karena bisa memuat skrip); ditolak juga di layar sebelum dikirim.
+
+## Void/retur tunai dan sumber uang (Desember 2026, keputusan pemilik)
+- Shift asal transaksi masih terbuka: uang keluar dicatat di shift asal (laci fisiknya sama).
+- Shift asal sudah ditutup: yang melakukan void/retur WAJIB memilih sumber uang: `active_shift` (laci shift yang sedang aktif milik pelaku) atau `owner_cash` (kas Pemilik di luar laci). Tanpa pilihan ditolak (kode `cash_source_required`).
+- `owner_cash` hanya untuk Pemilik, atau kasir dengan PIN Pemilik yang sah. Dicatat dua entri buku kas tanpa shift: keluar (Void/Retur Penjualan) dan masuk (Dana Pemilik), dengan catatan sumbernya; saldo laci tidak berubah. Pilihan tercatat di audit (`cash_source`, `cash_shift_id`).
+
+## Langkah 4 (Desember 2026)
+- Lokasi data: `kasirku_data/` di luar folder web memuat `config.php`, `backups/`, `install.lock`. Dapat diubah lewat `KASIRKU_DATA_DIR` atau `api/data-path.php`.
+- Rotasi cadangan: harian disimpan 14 terakhir (`--keep=14` di cron), tag lain 10 terakhir per tag. Angka ini nilai awal aman di perintah cron (bukan aturan bisnis); pemilik dapat mengubah `--keep`.
+- Pemulihan menimpa SEMUA tabel dan selalu membuat cadangan pengaman `sebelum-restore` lebih dulu.
+- Instalasi memakai kunci acak per paket (`kunci-instalasi.txt`) agar orang lain tidak bisa memasang lebih dulu di domain yang baru diunggah.
+- Alat pengaturan ulang akun (`make-owner.php`) sengaja tidak ikut paket.

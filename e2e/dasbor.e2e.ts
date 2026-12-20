@@ -70,6 +70,7 @@ test("Dashboard: Kasir tidak bisa membuka dan API menolak; server mati menampilk
   await login(page, PEMILIK);
   await page.route("**/api/dashboard**", (r) => r.abort());
   await page.goto("/");
-  await expect(page.getByRole("alert")).toBeVisible();
+  // Ada dua pesan sah: spanduk global "Koneksi ke server terputus" dan pesan di halaman. Cek pesan halaman.
+  await expect(page.locator(".form-error[role='alert']")).toBeVisible();
   await expect(page.getByRole("button", { name: "Coba lagi" })).toBeVisible();
 });

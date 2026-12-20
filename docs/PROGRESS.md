@@ -2,7 +2,30 @@
 
 > Baca file ini dulu di awal setiap sesi.
 
-## Langkah 3C - Dashboard, Laporan, Shift, Pengguna, Pengaturan, Audit log, bersih-bersih demo (menunggu konfirmasi untuk Langkah 4)
+## Langkah 4 - SPA statis dan paket deploy cPanel (menunggu konfirmasi pemilik)
+
+Commit: keputusan void/retur tunai (`881064a`) dan Langkah 4 (commit terakhir). Panduan pasang: `docs/DEPLOY.md`.
+
+- **Keputusan void/retur tunai** (DECISIONS.md): shift asal terbuka -> uang keluar di shift asal; shift asal tertutup -> wajib pilih sumber (laci shift aktif, atau kas Pemilik di luar laci; kas Pemilik hanya Pemilik atau kasir dengan PIN sah). Tes backend + e2e (`sumber-uang`), tes penguncian transaksi setelah shift ditutup, screenshot 33/34/36/38/41 diperiksa dan dua cacat tampilan diperbaiki (panel filter kosong, subjudul modal ganda).
+- **SPA statis murni**: Vite + TanStack Router (tanpa SSR, tanpa Cloudflare/Nitro). Dihapus semua sisa Lovable (`.lovable`, `lovable-error-reporting`, `error-capture`, tagger, wrangler, `server.ts`/`start.ts`). Bukti: grep bersih dan e2e `jaringan` (semua request 15 halaman hanya ke origin sendiri, tanpa pageerror).
+- **Tata letak hosting**: zip = isi `public_html` (`index.html`, `assets/`, `.htaccess`, `api/`, `install/`). Rahasia dan data di `kasirku_data/` (config.php, backups/, install.lock) di LUAR `public_html`; jalurnya ditentukan satu tempat (`kasirku_data_dir()` di `bootstrap.php`: env `KASIRKU_DATA_DIR` -> `api/data-path.php` -> sejajar `public_html` -> sejajar folder kode). Domain utama maupun subdomain didukung.
+- **cek.php** (diunggah sendirian): PHP >= 8.1, ekstensi, batas unggah, memori, HTTPS, zona waktu, folder, uji mod_rewrite lewat browser, uji database opsional (versi, InnoDB, hak akses, GET_LOCK, snapshot); tombol "Hapus cek.php sekarang" dan banner peringatan.
+- **Instalasi sekali pakai** (`install/`, kelas `Installer`): kunci instalasi acak per paket, hanya database KOSONG, semua migrasi, akun Pemilik + PIN, `config.php` 0600, `install.lock` ditulis terakhir; gagal di tengah -> database dikosongkan lagi. Menolak kedua kali. Menolak folder data di dalam web.
+- **Cadangan**: `backup.php` (cron, PHP murni tanpa mysqldump, rotasi harian 14), `restore.php` (verifikasi hitungan + cadangan pengaman), `GET/POST backups` dan unduh untuk Pemilik (Pengaturan > Cadangan Database, diaudit). Bug ditemukan e2e: `POST backups` dibungkus transaksi Idempotency sehingga snapshot putus dan respons 500; sekarang dikecualikan (aman diulang).
+- **`npm run package`** (`tools/package.mjs`): build + zip murni Node ke `dist-paket/kasirku-<versi>.zip`, plus `cek.php` dan `kunci-instalasi.txt` di sampingnya (di luar zip). Tidak ada tes, seed-dev, sync-schema, make-owner, config.php, node_modules; skrip gagal bila ada berkas terlarang.
+- **Uji paket seperti hosting** (`backend/tests/uji-paket.ps1`): zip diekstrak ke folder dengan `public_html` + `kasirku_data`, disajikan Apache XAMPP kedua (port 8190, AllowOverride All): aturan .htaccess (SPA fallback, blokir `api/src`, `api/tools`, `api/migrations`, dotfile, redirect HTTPS untuk host non-localhost), instalasi lewat HTTP ke DB kosong, kunci salah ditolak, install terkunci/terhapus. 24/24 lulus. Suite e2e PENUH dijalankan ke hasil build itu (`E2E_BASE_URL=http://127.0.0.1:8190`, config `PAKET` di `playwright.config.ts`).
+- **Restore dibuktikan di XAMPP** (UJI-TOKO 14): cadangan lewat `backup.php` -> `DROP DATABASE` -> `restore.php --yes` -> CHECKSUM semua 28 tabel sama, login jalan; juga lewat `mysql < berkas.sql` (padanan phpMyAdmin). Tes backend otomatis: "UJI-TOKO 14", rotasi, cadangan dari web, instalasi sekali pakai.
+
+### Hasil verifikasi Langkah 4
+Lihat laporan akhir di pesan penutup sesi (angka: backend 103/103 di PHP 8.6 dan 8.1.31, smoke HTTP 95/95 dan lewat Apache, tsc 0, npm test, lint 0 error, build OK, e2e penuh mode dev dan mode paket).
+
+### Yang belum terbukti (Langkah 4)
+- Hosting cPanel sungguhan (CloudLinux/LiteSpeed, AutoSSL, MultiPHP, cron di hosting): diuji pada Apache XAMPP saja. LiteSpeed membaca `.htaccess` mirip tetapi belum dicoba.
+- MySQL 5.7 sungguhan (diuji MariaDB 10.11; kode dijaga kompatibel).
+- Restore lewat phpMyAdmin asli (hanya padanan `mysql < berkas`), batas unggah phpMyAdmin pada cadangan besar.
+- Printer termal fisik dan perangkat kasir sungguhan.
+- Perilaku bila hosting mematikan `ini_set`/`set_time_limit` (cek.php memperingatkan).
+## Langkah 3C - Dashboard, Laporan, Shift, Pengguna, Pengaturan, Audit log, bersih-bersih demo (disetujui)
 
 Commit lokal per bagian: koreksi 3B (`155c8b4`), Dashboard+Laporan, Shift, Pengguna+Pengaturan (`3a85e80`), Audit log (`664333a`), pembersihan demo + tes Tahan transaksi + dokumen (commit terakhir). Semua halaman menu kini tersambung ke API.
 

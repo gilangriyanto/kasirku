@@ -1,4 +1,4 @@
-﻿# Smoke test lapisan HTTP (router, cookie, CSRF, hak akses). MENGHAPUS & MEMBUAT ULANG database kasirku_test.
+# Smoke test lapisan HTTP (router, cookie, CSRF, hak akses). MENGHAPUS & MEMBUAT ULANG database kasirku_test.
 # Pakai:  powershell -File backend\tests\smoke-http.ps1 -Repo <folder repo>
 # Tanpa -Base: memakai server bawaan PHP. Dengan -Base /api -Port 8098: memakai server web yang sudah berjalan.
 param([string]$Repo, [int]$Port = 8099, [string]$Base = "")
@@ -228,9 +228,9 @@ try {
   Check 'pembaruan Pemilik + password -> 200, cadangan dibuat, migrasi 005 jalan' ($r.Code -eq 200 -and $r.Json.data.applied -contains '005' -and $r.Json.data.backup.file -match '^kasirku-.*\.sql$') $r.Text
   $r = Call POST '/sales' @{ method = 'cash'; received = 100000; items = @(@{ product_id = 1; qty = 1 }) } $kc $ks
   Check 'setelah pembaruan: transaksi normal lagi' ($r.Code -eq 200) $r.Text
-  $bk = Get-ChildItem (Join-Path $Repo 'kasirku-backups') -Filter 'kasirku-*.sql' -ErrorAction SilentlyContinue | Select-Object -First 1
+  $bk = Get-ChildItem (Join-Path $Repo 'kasirku_data\backups') -Filter 'kasirku-*.sql' -ErrorAction SilentlyContinue | Select-Object -First 1
   Check 'berkas cadangan ada di folder cadangan' ($null -ne $bk)
-  if ($bk) { $x = $null; try { $x = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/kasirku-backups/$($bk.Name)" -UseBasicParsing } catch { }; Check 'cadangan tidak terjangkau dari web (tidak berisi SQL)' ($null -eq $x -or $x.Content -notmatch 'CREATE TABLE') }
+  if ($bk) { $x = $null; try { $x = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/kasirku_data/backups/$($bk.Name)" -UseBasicParsing } catch { }; Check 'cadangan tidak terjangkau dari web (tidak berisi SQL)' ($null -eq $x -or $x.Content -notmatch 'CREATE TABLE') }
   "== Logout"
   $r = Call POST '/auth/logout' $null $csrf $ow
   Check 'logout -> 200' ($r.Code -eq 200)

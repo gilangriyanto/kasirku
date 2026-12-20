@@ -9,6 +9,9 @@ export const PEMILIK = { username: "pemilik", password: "Pemilik-Dev1", pin: "48
 
 const root = path.resolve(import.meta.dirname, "..");
 
+/** Mode paket: E2E_BASE_URL menunjuk ke hasil build yang disajikan Apache (SPA + API satu alamat). */
+export const API_BASE = process.env["E2E_BASE_URL"] ?? "http://127.0.0.1:8188";
+
 /** Database tes dibuat ulang dari schema.sql + data contoh (seed-dev.php menolak database selain _dev/_test). */
 export function resetDb() {
   execFileSync("php", [path.join(root, "backend", "tools", "seed-dev.php"), "--reset"], {
@@ -105,7 +108,7 @@ export const customerId = (name: string) =>
 
 /** Klien API langsung (tanpa browser) untuk menyiapkan data uji lewat backend asli. */
 export async function apiAs(who: { username: string; password: string }) {
-  const ctx = await pwRequest.newContext({ baseURL: "http://127.0.0.1:8188" });
+  const ctx = await pwRequest.newContext({ baseURL: API_BASE });
   const login = await ctx.post("/api/auth/login", { data: who });
   const csrf = (await login.json()).data.user.csrf as string;
   let n = 0;

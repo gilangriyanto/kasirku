@@ -67,3 +67,27 @@ test("Pengaturan: kasir ditolak server (403) dan logo SVG ditolak di UI", async 
   });
   await expect(page.locator(".form-error").first()).toContainText("bukan SVG");
 });
+
+test("Cadangan database: Pemilik membuat dan mengunduh cadangan (tercatat di audit); kasir ditolak server", async ({
+  page,
+}) => {
+  const k = await apiAs(KASIR);
+  await expect(k.get("backups")).rejects.toThrow(/403/);
+  await expect(k.post("backups", {})).rejects.toThrow(/403/);
+  await k.dispose();
+
+  await login(page, PEMILIK);
+  await page.goto("/pengaturan");
+  const panel = page.locator(".panel", { hasText: "Cadangan Database" });
+  await expect(panel).toBeVisible();
+  const dl = page.waitForEvent("download", { timeout: 15_000 });
+  await panel.getByRole("button", { name: /Buat & Unduh Cadangan/ }).click();
+  const file = await dl;
+  expect(file.suggestedFilename()).toMatch(/^kasirku-\d{8}-\d{6}-manual-[0-9a-f]{16}\.sql$/);
+  await expect(panel.getByRole("table", { name: "Daftar cadangan" })).toContainText(
+    file.suggestedFilename(),
+  );
+  expect(sql("SELECT COUNT(*) FROM audit_log WHERE action='db_backup_manual'")).toBe("1");
+  expect(sql("SELECT COUNT(*) FROM audit_log WHERE action='db_backup_download'")).toBe("1");
+  await panel.screenshot({ path: "docs/screenshots/43-cadangan.png" });
+});

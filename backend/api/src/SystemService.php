@@ -93,10 +93,54 @@ final class SystemService
         }
     }
 
-    private static function requireOwner(array $actor): void
+    // ---- Cadangan database (khusus Pemilik) ----
+
+    private static function inWebRoot(string $dir): bool
+    {
+        $docroot = (string) ($_SERVER['DOCUMENT_ROOT'] ?? '');
+        $real = is_dir($dir) ? realpath($dir) : false;
+        $realDoc = $docroot !== '' ? realpath($docroot) : false;
+        return $real !== false && $realDoc !== false && str_starts_with(strtolower(str_replace('\\', '/', $real)) . '/', strtolower(str_replace('\\', '/', $realDoc)) . '/');
+    }
+
+    /** @return array{items:list<array{file:string,bytes:int,at:string}>,in_web_root:bool} */
+    public static function backupList(array $actor, array $cfg): array
+    {
+        self::requireOwner($actor, 'melihat cadangan database');
+        $dir = DbBackup::dirFromConfig($cfg);
+        return ['items' => is_dir($dir) ? DbBackup::list($dir) : [], 'in_web_root' => self::inWebRoot($dir)];
+    }
+
+    /** Buat cadangan sekarang (untuk diunduh sebagai salinan di luar hosting). */
+    public static function backupCreate(array $actor, array $cfg): array
+    {
+        self::requireOwner($actor, 'membuat cadangan database');
+        try {
+            $b = DbBackup::create(Db::pdo(), DbBackup::dirFromConfig($cfg), 'manual');
+        } catch (\Throwable $e) {
+            Audit::log($actor, 'db_backup_failed', 'system', '', null, ['error' => mb_substr($e->getMessage(), 0, 300)]);
+            throw new DomainError('Cadangan GAGAL dibuat: ' . $e->getMessage());
+        }
+        DbBackup::rotate(dirname($b['path']));
+        Audit::log($actor, 'db_backup_manual', 'system', '', null, ['file' => $b['file'], 'bytes' => $b['bytes'], 'tables' => $b['tables'], 'rows' => $b['rows']]);
+        return ['file' => $b['file'], 'bytes' => $b['bytes'], 'tables' => $b['tables'], 'rows' => $b['rows']];
+    }
+
+    public static function backupDownload(array $actor, array $cfg, string $file): RawResponse
+    {
+        self::requireOwner($actor, 'mengunduh cadangan database');
+        $dir = DbBackup::dirFromConfig($cfg);
+        if (!DbBackup::isValidName($file) || !is_file($dir . '/' . $file)) {
+            throw new DomainError('Cadangan tidak ditemukan.');
+        }
+        Audit::log($actor, 'db_backup_download', 'system', '', null, ['file' => $file]);
+        return new RawResponse('application/sql; charset=utf-8', $file, (string) file_get_contents($dir . '/' . $file));
+    }
+
+    private static function requireOwner(array $actor, string $what = 'memperbarui database'): void
     {
         if (($actor['role'] ?? '') !== 'owner') {
-            throw new ForbiddenError('Hanya Pemilik yang dapat memperbarui database.');
+            throw new ForbiddenError('Hanya Pemilik yang dapat ' . $what . '.');
         }
     }
 }

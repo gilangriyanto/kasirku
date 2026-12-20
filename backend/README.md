@@ -152,3 +152,10 @@ Semua POST selain `auth/*`, `system/migrate`, dan `sales/quote` tetap wajib `Ide
 - Migrasi 006: kolom sales.payment_ref dan pengaturan equire_transfer_ref (transfer wajib nomor referensi; bisa dimatikan Pemilik).
 - GET system/status (tanpa login) juga mengembalikan store_name untuk halaman login.
 - GET sales/{id} mengembalikan customer_name.
+
+## Langkah 4: paket deploy, instalasi, cadangan
+- Paket zip dibuat `npm run package` (lihat `docs/DEPLOY.md`). Tata letak di hosting: `public_html/` (SPA + `api/` + `install/`) dan `kasirku_data/` di luar web (`config.php`, `backups/`, `install.lock`). Jalur data: `kasirku_data_dir()` di `api/bootstrap.php`.
+- Instalasi sekali pakai: `deploy/install/index.php` memanggil `Installer::run` (DB kosong -> migrasi -> Pemilik -> config -> kunci).
+- Endpoint Pemilik: `GET backups`, `POST backups` (buat cadangan; tidak memakai Idempotency-Key), `GET backups/{berkas}` (unduh). Semuanya diaudit.
+- Alat CLI (`backend/tools`, di paket: `api/tools`): `backup.php [--tag=harian] [--keep=14]`, `restore.php <berkas> [--yes]`, `migrate.php`, `maintenance.php`. Hanya CLI (web = 404).
+- Uji paket: `powershell -File backend\tests\uji-paket.ps1 -Repo <repo>` lalu `$env:E2E_BASE_URL='http://127.0.0.1:8190'; npx playwright test`, kemudian `-Action down`.

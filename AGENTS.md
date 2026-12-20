@@ -14,7 +14,9 @@ Sistem kasir web untuk toko listrik (klien nyata, bukan demo). Proyek ini **tida
 - `backend/api/src` — semua logika bisnis di sisi server (satu kelas per file, namespace `Kasirku`).
 - `backend/database/schema.sql` — snapshot skema penuh; **setiap perubahan skema = migrasi baru `backend/database/migrations/NNN_*.sql` DAN `schema.sql` diperbarui** (lihat `docs/MIGRASI.md`; ada tes yang membandingkan keduanya).
 - `backend/tests/run.php` — tes aturan bisnis (MySQL khusus tes).
-- `src/` — frontend React/TanStack. Semua halaman memanggil API (`src/lib/api.ts`). Kode demo lama (`demo.ts`, `operations.ts`, data localStorage) sudah dihapus di Langkah 3C; localStorage hanya untuk keranjang kasir. Build masih memakai konfigurasi SSR/Cloudflare bawaan Lovable sampai Langkah 4 (SPA statis).
+- `src/` — frontend React/TanStack. Semua halaman memanggil API (`src/lib/api.ts`). Kode demo lama (`demo.ts`, `operations.ts`, data localStorage) sudah dihapus di Langkah 3C; localStorage hanya untuk keranjang kasir. Build adalah SPA statis (Vite, 
+pm run build -> dist/); 
+pm run package membuat zip deploy cPanel di dist-paket/ (lihat docs/DEPLOY.md). Mode paket e2e: E2E_BASE_URL + ackend/tests/uji-paket.ps1.
 
 ## Aturan backend (wajib)
 

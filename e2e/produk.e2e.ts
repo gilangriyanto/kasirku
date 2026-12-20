@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { KASIR, PEMILIK, login, resetDb, shot, sql } from "./helpers";
+import { KASIR, PEMILIK, login, resetDb, shot, sql, API_BASE } from "./helpers";
 
 test.beforeEach(() => resetDb());
 test.use({ viewport: { width: 1366, height: 1000 } });
@@ -159,7 +159,7 @@ test("Kasir tidak bisa membuka halaman Produk maupun mengubah produk lewat API",
   await login(page, KASIR);
   await page.goto("/produk");
   await expect(page).not.toHaveURL(/\/produk$/);
-  const r = await page.request.get("http://127.0.0.1:8188/api/products/export");
+  const r = await page.request.get(`${API_BASE}/api/products/export`);
   expect([401, 403]).toContain(r.status());
 });
 

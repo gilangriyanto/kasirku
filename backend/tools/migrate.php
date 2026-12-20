@@ -10,11 +10,12 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') {
     exit("Jalankan lewat command line.\n");
 }
-require __DIR__ . '/../api/bootstrap.php';
+$boot = is_file(__DIR__ . '/../api/bootstrap.php') ? __DIR__ . '/../api/bootstrap.php' : __DIR__ . '/../bootstrap.php';
+require $boot;
 $config = kasirku_load_config();
 $cfg = $config['db'];
 $pdo = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $cfg['host'], (int) ($cfg['port'] ?? 3306), $cfg['name']), $cfg['user'], $cfg['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-$dir = __DIR__ . '/../database/migrations';
+$dir = kasirku_migrations_dir();
 try {
     if (in_array('--status', $argv, true)) {
         foreach (Kasirku\Migrator::status($pdo, $dir) as $r) {

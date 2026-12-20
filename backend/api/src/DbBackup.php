@@ -8,9 +8,9 @@ namespace Kasirku;
  * - Konsisten: satu snapshot InnoDB (START TRANSACTION WITH CONSISTENT SNAPSHOT).
  * - Terverifikasi: jumlah baris yang ditulis per tabel harus sama dengan COUNT(*) di snapshot yang sama,
  *   dan berkas diakhiri penanda selesai. Bila ada yang tidak cocok, berkas dihapus dan error dilempar.
- * - Aman dari web: folder diutamakan di luar folder web (config 'backup_dir'; bawaan: sejajar dengan folder kode backend),
+ * - Aman dari web: folder diutamakan di luar folder web (config 'backup_dir'; bawaan: <folder data>/backups, lihat kasirku_data_dir()),
  *   berisi .htaccess "tolak semua" + index.html kosong, nama berkas memuat bagian acak, izin berkas 0600.
- * Cara memulihkan: impor berkas .sql lewat phpMyAdmin (lihat docs/MIGRASI.md).
+ * Cara memulihkan: tools/restore.php atau impor berkas .sql lewat phpMyAdmin (lihat docs/DEPLOY.md).
  */
 final class DbBackup
 {
@@ -19,7 +19,7 @@ final class DbBackup
 
     public static function defaultDir(): string
     {
-        return dirname(__DIR__, 3) . '/kasirku-backups';
+        return \kasirku_data_dir() . '/backups';
     }
 
     public static function dirFromConfig(array $cfg): string
@@ -151,6 +151,55 @@ final class DbBackup
             @unlink($path);
             throw $e instanceof \RuntimeException ? $e : new \RuntimeException('Cadangan database gagal: ' . $e->getMessage(), 0, $e);
         }
+    }
+
+    /** Nama berkas cadangan yang sah (mencegah path traversal pada unduhan). */
+    public static function isValidName(string $file): bool
+    {
+        return (bool) preg_match('/^kasirku-\d{8}-\d{6}-[a-z0-9]{1,20}-[0-9a-f]{16}\.sql$/', $file);
+    }
+
+    /**
+     * Hapus cadangan lama (rotasi). Cadangan harian disimpan $keepDaily terbaru; jenis lain ($keepOther terbaru per jenis).
+     * @return list<string> berkas yang dihapus
+     */
+    public static function rotate(string $dir, int $keepDaily = 14, int $keepOther = 10): array
+    {
+        $groups = [];
+        foreach (self::list($dir) as $b) { // terbaru dulu
+            $tag = preg_match('/^kasirku-\d{8}-\d{6}-([a-z0-9]+)-/', $b['file'], $m) ? $m[1] : 'lain';
+            $groups[$tag][] = $b['file'];
+        }
+        $removed = [];
+        foreach ($groups as $tag => $files) {
+            $keep = $tag === 'harian' ? $keepDaily : $keepOther;
+            foreach (array_slice($files, max(0, $keep)) as $f) {
+                if (@unlink($dir . '/' . $f)) {
+                    $removed[] = $f;
+                }
+            }
+        }
+        return $removed;
+    }
+
+    /**
+     * Periksa berkas cadangan utuh (penanda akhir ada) tanpa mengimpornya.
+     * @return array{tables:int,rows:int}
+     */
+    public static function inspect(string $path): array
+    {
+        if (!is_file($path)) {
+            throw new \RuntimeException('Berkas cadangan tidak ditemukan: ' . $path);
+        }
+        $size = (int) filesize($path);
+        $fh = fopen($path, 'rb');
+        fseek($fh, max(0, $size - 400));
+        $tail = (string) stream_get_contents($fh);
+        fclose($fh);
+        if (!preg_match('/' . preg_quote(self::END_MARK, '/') . ' tabel=(\d+) baris=(\d+)/', $tail, $m)) {
+            throw new \RuntimeException('Berkas ini bukan cadangan KasirKu yang utuh (penanda akhir tidak ada). Mungkin unduhannya terpotong; pakai cadangan lain.');
+        }
+        return ['tables' => (int) $m[1], 'rows' => (int) $m[2]];
     }
 
     /** Baca ujung berkas: harus ada penanda selesai dengan jumlah yang sama. */

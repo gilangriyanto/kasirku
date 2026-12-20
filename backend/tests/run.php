@@ -2253,6 +2253,8 @@ t('Bon lewat jatuh tempo: kebijakan warn (awal) / block / pin; lunas = tidak dia
 
 use Kasirku\SchemaGuard;
 use Kasirku\SystemService;
+use Kasirku\Installer;
+use Kasirku\SqlImport;
 use Kasirku\DbBackup;
 use Kasirku\Maintenance;
 
@@ -2431,6 +2433,180 @@ t('Cadangan database lewat PHP: lengkap, terverifikasi, bisa dipulihkan sama per
     rmTree($dir);
 });
 
+// ---------- Langkah 4: cadangan/pemulihan dan instalasi ----------
+
+function tableChecksums(): array
+{
+    $out = [];
+    foreach (Db::pdo()->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")->fetchAll(PDO::FETCH_NUM) as [$tb]) {
+        $out[$tb] = (string) Db::pdo()->query("CHECKSUM TABLE `$tb`")->fetch(PDO::FETCH_NUM)[1];
+    }
+    ksort($out);
+    return $out;
+}
+
+function dropAllTables(): void
+{
+    $pdo = Db::pdo();
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+    foreach ($pdo->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")->fetchAll(PDO::FETCH_NUM) as [$tb]) {
+        $pdo->exec("DROP TABLE `$tb`");
+    }
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+}
+
+t('UJI-TOKO 14: cadangan -> hapus database -> pulihkan: data persis sama dan aplikasi jalan', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    // data "jahat" untuk pemecah SQL: titik koma, kutip, backslash, baris baru, unicode, NULL, teks ala SQL
+    Db::run("UPDATE products SET name = ? WHERE id = 2", ["MCB; DROP TABLE users; -- 'x' \\ \"y\"\nbaris 2 ✓ é"]);
+    Db::run("INSERT INTO customers (name, credit_limit, created_at, updated_at) VALUES (?, NULL, NOW(), NOW())", ["Toko 'Maju'; \\n \\\\ ``"]);
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2), item(1, '2.5')]]);
+    $dir = tmpDir() . '/cad';
+    $b = DbBackup::create(Db::pdo(), $dir, 'harian');
+    $before = tableChecksums();
+    $counts = SqlImport::counts(Db::pdo());
+    eq(DbBackup::inspect($b['path']), $counts, 'penanda cadangan = isi database');
+
+    dropAllTables();
+    eq(SqlImport::counts(Db::pdo()), ['tables' => 0, 'rows' => 0], 'database benar-benar kosong');
+    $n = SqlImport::run(Db::pdo(), $b['path']);
+    eq($n > 20, true, 'pernyataan dijalankan');
+    eq(tableChecksums(), $before, 'setiap tabel persis sama (CHECKSUM TABLE)');
+    eq(SqlImport::counts(Db::pdo()), $counts, 'jumlah tabel dan baris sama');
+    eq(Db::one('SELECT name FROM products WHERE id = 2')['name'], "MCB; DROP TABLE users; -- 'x' \\ \"y\"\nbaris 2 ✓ é", 'teks aneh utuh');
+    // aplikasi jalan: login, jual lagi, retur, laporan
+    Settings::flush();
+    $who = Auth::login('owner', PASSWORD);
+    eq($who[0]['username'], 'owner', 'login berhasil setelah pemulihan');
+    $s2 = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+    eq(preg_match('/-0002$/', $s2['invoice_no']), 1, 'nomor faktur lanjut, tidak mengulang');
+    SaleService::void($o, (int) $s['id'], 'uji setelah pulihkan');
+    eq(Db::one('SELECT status FROM sales WHERE id = ?', [$s['id']])['status'], 'void', 'void jalan');
+    eq(ReportService::cashBalance() >= 0, true, 'laporan kas jalan');
+    // berkas terpotong ditolak
+    $cut = $dir . '/potong.sql';
+    file_put_contents($cut, substr((string) file_get_contents($b['path']), 0, -120));
+    throws(RuntimeException::class, fn() => DbBackup::inspect($cut), 'utuh');
+    rmTree($dir);
+});
+
+t('Rotasi cadangan: harian disimpan N terbaru, jenis lain 10 terbaru per jenis, tak ada yang salah hapus', function () {
+    $dir = tmpDir() . '/rot';
+    DbBackup::prepareDir($dir);
+    for ($d = 1; $d <= 20; $d++) {
+        touch(sprintf('%s/kasirku-202601%02d-020000-harian-%s.sql', $dir, $d, str_repeat('a', 16)));
+    }
+    for ($d = 1; $d <= 12; $d++) {
+        touch(sprintf('%s/kasirku-202601%02d-030000-sebelummigrasi-%s.sql', $dir, $d, str_repeat('b', 16)));
+    }
+    touch($dir . '/catatan.txt');
+    $removed = DbBackup::rotate($dir, 14, 10);
+    eq(count($removed), 6 + 2, 'enam harian + dua migrasi dihapus');
+    $left = array_column(DbBackup::list($dir), 'file');
+    eq(count(array_filter($left, fn($f) => str_contains($f, '-harian-'))), 14, '14 harian tersisa');
+    eq(in_array('kasirku-20260120-020000-harian-' . str_repeat('a', 16) . '.sql', $left, true), true, 'yang terbaru tetap');
+    eq(in_array('kasirku-20260106-020000-harian-' . str_repeat('a', 16) . '.sql', $left, true), false, 'yang terlama dihapus');
+    eq(is_file($dir . '/catatan.txt'), true, 'berkas lain tidak disentuh');
+    eq([DbBackup::isValidName('kasirku-20260101-020000-harian-' . str_repeat('a', 16) . '.sql'), DbBackup::isValidName('../config.php'), DbBackup::isValidName('kasirku-1.sql')], [true, false, false], 'validasi nama berkas unduhan');
+    rmTree($dir);
+});
+
+t('Cadangan dari web: hanya Pemilik; unduhan tervalidasi, tercatat di audit', function () {
+    [$o, $c] = fixtures();
+    $dir = tmpDir() . '/web';
+    $cfg = ['backup_dir' => $dir];
+    throws(ForbiddenError::class, fn() => SystemService::backupList($c, $cfg), 'Pemilik');
+    throws(ForbiddenError::class, fn() => SystemService::backupCreate($c, $cfg), 'Pemilik');
+    eq(SystemService::backupList($o, $cfg)['items'], [], 'awal kosong');
+    $b = SystemService::backupCreate($o, $cfg);
+    eq(count(SystemService::backupList($o, $cfg)['items']), 1, 'tercantum');
+    $raw = SystemService::backupDownload($o, $cfg, $b['file']);
+    eq([$raw->filename, str_contains($raw->body, DbBackup::END_MARK)], [$b['file'], true], 'unduhan berisi cadangan utuh');
+    throws(DomainError::class, fn() => SystemService::backupDownload($o, $cfg, '../config.php'), 'tidak ditemukan');
+    throws(DomainError::class, fn() => SystemService::backupDownload($o, $cfg, 'kasirku-20200101-000000-x-' . str_repeat('0', 16) . '.sql'), 'tidak ditemukan');
+    throws(ForbiddenError::class, fn() => SystemService::backupDownload($c, $cfg, $b['file']), 'Pemilik');
+    eq([count(audits('db_backup_manual')), count(audits('db_backup_download'))], [1, 1], 'audit');
+    rmTree($dir);
+});
+
+t('Instalasi sekali pakai: database kosong -> migrasi + Pemilik + PIN + config; terkunci; menolak yang kedua', function () {
+    fixtures();
+    $root = new PDO('mysql:host=localhost;port=3306;charset=utf8mb4', 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $name = 'kasirku_install_test';
+    $root->exec("DROP DATABASE IF EXISTS `$name`");
+    $root->exec("CREATE DATABASE `$name` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+    $data = tmpDir() . '/data';
+    $docroot = tmpDir() . '/public_html';
+    mkdir($docroot);
+    $mig = dirname(__DIR__) . '/database/migrations';
+    $in = [
+        'db_host' => 'localhost', 'db_port' => 3306, 'db_name' => $name, 'db_user' => 'root', 'db_pass' => '',
+        'store_name' => 'Toko Margo', 'owner_name' => 'Bu Margo', 'owner_username' => 'margo',
+        'owner_password' => 'Rahasia-Kuat-7', 'owner_password2' => 'Rahasia-Kuat-7', 'owner_pin' => '482913',
+    ];
+    $conn = fn() => new PDO("mysql:host=localhost;dbname=$name;charset=utf8mb4", 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $restore = function () {
+        Db::connect(['host' => getenv('KASIRKU_TEST_DB_HOST') ?: 'localhost', 'port' => (int) (getenv('KASIRKU_TEST_DB_PORT') ?: 3306), 'name' => getenv('KASIRKU_TEST_DB_NAME'), 'user' => getenv('KASIRKU_TEST_DB_USER') ?: 'root', 'pass' => getenv('KASIRKU_TEST_DB_PASS') ?: '']);
+        Settings::flush();
+    };
+    try {
+        // input salah: tidak ada yang tersentuh
+        $cases = [
+            [['owner_password' => 'pendek', 'owner_password2' => 'pendek'], 'minimal 8'],
+            [['owner_password2' => 'Beda-Sandi-9'], 'tidak sama'],
+            [['owner_pin' => '123456'], 'terlalu mudah'],
+            [['owner_username' => 'a b'], 'Username'],
+            [['store_name' => ''], 'Nama toko'],
+            [['db_user' => 'tidak_ada_user', 'db_pass' => 'salah'], 'Tidak bisa terhubung'],
+        ];
+        foreach ($cases as [$over, $msg]) {
+            throws(DomainError::class, fn() => Installer::run($over + $in, $data, $mig, $docroot), $msg);
+            eq(is_file($data . '/config.php') || Installer::isLocked($data), false, "gagal: tidak ada config/kunci ($msg)");
+        }
+        // folder data di dalam folder web ditolak
+        throws(DomainError::class, fn() => Installer::run($in, $docroot . '/data', $mig, $docroot), 'DI DALAM folder web');
+        $restore();
+        eq((int) $conn()->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn(), 0, 'database tetap kosong setelah semua penolakan');
+
+        // database tidak kosong ditolak (data tidak disentuh)
+        $conn()->exec('CREATE TABLE sisa (id INT)');
+        throws(DomainError::class, fn() => Installer::run($in, $data, $mig, $docroot), 'TIDAK kosong');
+        $restore();
+        eq((int) $conn()->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn(), 1, 'tabel lama tidak dihapus');
+        $conn()->exec('DROP TABLE sisa');
+
+        // berhasil
+        $r = Installer::run($in, $data, $mig, $docroot);
+        $restore();
+        eq($r['owner'], 'margo', 'hasil');
+        eq(Installer::isLocked($data), true, 'terkunci');
+        eq(is_file($data . '/config.php'), true, 'config.php di folder data');
+        $cfg = require $data . '/config.php';
+        eq([$cfg['db']['name'], $cfg['debug']], [$name, false], 'isi config');
+        eq(is_file($data . '/.htaccess') && is_dir($data . '/backups'), true, 'penjaga + folder cadangan');
+        $p = $conn();
+        $u = $p->query("SELECT name, username, role, active, must_change_password, pin_hash, password_hash FROM users")->fetchAll(PDO::FETCH_ASSOC);
+        eq(count($u), 1, 'satu akun');
+        eq([$u[0]['role'], $u[0]['username'], (int) $u[0]['must_change_password']], ['owner', 'margo', 0], 'Pemilik pertama');
+        eq([password_verify('Rahasia-Kuat-7', $u[0]['password_hash']), password_verify('482913', $u[0]['pin_hash'])], [true, true], 'password dan PIN ter-hash benar');
+        eq(str_contains(file_get_contents($data . '/config.php'), 'Rahasia-Kuat-7'), false, 'password Pemilik tidak ada di config');
+        eq($p->query("SELECT v FROM settings WHERE k = 'store_name'")->fetchColumn(), 'Toko Margo', 'nama toko');
+        $codeMig = count(glob($mig . '/*.sql'));
+        eq((int) $p->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn(), $codeMig, 'semua migrasi tercatat');
+        eq((int) $p->query("SELECT COUNT(*) FROM audit_log WHERE action = 'install'")->fetchColumn(), 1, 'tercatat di audit');
+        // skema sama dengan schema.sql (instalasi lewat migrasi = snapshot)
+        // kedua kali: ditolak
+        throws(DomainError::class, fn() => Installer::run($in, $data, $mig, $docroot), 'dikunci');
+        $restore();
+        eq((int) $conn()->query('SELECT COUNT(*) FROM users')->fetchColumn(), 1, 'tetap satu akun');
+    } finally {
+        $restore();
+        $root->exec("DROP DATABASE IF EXISTS `$name`");
+        rmTree(dirname($data));
+    }
+});
+
 t('Pembaruan database dari web: hanya Pemilik + password, cadangan wajib, pemeliharaan, kunci, audit, gagal tidak merusak', function () {
     [$o, $c] = fixtures();
     $dir = tmpDir() . '/cad';
@@ -2490,7 +2666,7 @@ t('Pembaruan database dari web: hanya Pemilik + password, cadangan wajib, pemeli
     eq(SchemaGuard::outdated(), false, 'tidak tertinggal lagi');
     eq(SchemaGuard::writeBlock(), null, 'boleh menulis lagi');
     eq(count(DbBackup::list($dir)), 2, 'satu cadangan per percobaan yang sampai tahap cadangan');
-    eq(DbBackup::list($dir)[0]['file'], $ok['backup']['file'], 'cadangan terbaru = yang dilaporkan');
+    eq(in_array($ok['backup']['file'], array_column(DbBackup::list($dir), 'file'), true), true, 'cadangan yang dilaporkan ada di daftar (dua cadangan dalam detik yang sama berurutan acak)');
     foreach (['db_backup', 'db_migrate_start', 'db_migrate_done'] as $a) {
         eq(count(audits($a)) >= 1, true, "audit $a");
     }

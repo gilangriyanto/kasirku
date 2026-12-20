@@ -19,6 +19,8 @@ async function pickCustomer(page: Page, name: string) {
   const dlg = page.getByRole("dialog").first();
   await dlg.getByLabel("Cari pelanggan").fill(name);
   await expect(dlg.getByText(name)).toBeVisible();
+  // Tunggu hasil pencarian tersaring (daftar lengkap masih tampil sesaat); tanpa ini bisa memilih pelanggan lain.
+  await expect(dlg.getByRole("button", { name: "Pilih" })).toHaveCount(1);
   await dlg.getByRole("button", { name: "Pilih" }).first().click();
   await expect(dlg).toBeHidden();
 }

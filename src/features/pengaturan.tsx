@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, download, errorMessage } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { Button, Check, Field, Heading, Input, Select } from "./ui";
 import { FormError, useWrite } from "./ops/kit";
@@ -352,6 +353,7 @@ function SettingsForm() {
       </form>
 
       <PinForm />
+      <BackupPanel />
 
       <div className="panel settings-panel">
         <h3>Pembaruan Database</h3>
@@ -418,5 +420,97 @@ function PinForm() {
         {w.busy ? "Menyimpan…" : "Ubah PIN"}
       </Button>
     </form>
+  );
+}
+
+type BackupInfo = { file: string; bytes: number; at: string };
+type BackupList = { items: BackupInfo[]; in_web_root: boolean };
+
+function BackupPanel() {
+  const qc = useQueryClient();
+  const w = useWrite();
+  const [busy, setBusy] = useState("");
+  const list = useQuery({
+    queryKey: ["backups"],
+    queryFn: () => api.get<BackupList>("backups"),
+    retry: false,
+  });
+  const get = async (file: string) => {
+    setBusy(file);
+    try {
+      await download(`backups/${file}`);
+      toast.success("Cadangan diunduh. Simpan di tempat aman di luar komputer kasir ini.");
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy("");
+    }
+  };
+  const create = async () => {
+    const r = await w.run<{ file: string }>("backups", {});
+    if (r) {
+      await qc.invalidateQueries({ queryKey: ["backups"] });
+      await get(r.file);
+    }
+  };
+  const kb = (n: number) =>
+    n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+  return (
+    <div className="panel settings-panel">
+      <h3>Cadangan Database</h3>
+      <p className="field-hint">
+        Cadangan harian otomatis dibuat oleh jadwal (cron) di hosting dan disimpan di luar folder
+        web. Untuk lebih aman, unduh cadangan secara berkala dan simpan di flashdisk atau
+        penyimpanan lain.
+      </p>
+      {list.data?.in_web_root && (
+        <div role="alert" className="form-error">
+          Folder cadangan berada di dalam folder web. Pindahkan ke luar public_html agar tidak bisa
+          dibuka orang lain.
+        </div>
+      )}
+      <Button type="button" onClick={create} disabled={w.busy || busy !== ""}>
+        {w.busy ? "Membuat cadangan…" : "Buat & Unduh Cadangan Sekarang"}
+      </Button>
+      <FormError message={w.error} uncertain={w.uncertain} />
+      {list.isError && <FormError message={errorMessage(list.error)} uncertain={false} />}
+      {list.data && (
+        <table className="data-table" aria-label="Daftar cadangan">
+          <thead>
+            <tr>
+              <th>Berkas</th>
+              <th>Dibuat</th>
+              <th>Ukuran</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {list.data.items.length === 0 && (
+              <tr>
+                <td colSpan={4}>Belum ada cadangan.</td>
+              </tr>
+            )}
+            {list.data.items.map((b) => (
+              <tr key={b.file}>
+                <td>{b.file}</td>
+                <td>{b.at}</td>
+                <td>{kb(b.bytes)}</td>
+                <td>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy !== ""}
+                    onClick={() => get(b.file)}
+                    aria-label={`Unduh ${b.file}`}
+                  >
+                    Unduh
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }

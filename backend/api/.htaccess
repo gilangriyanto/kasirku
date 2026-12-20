@@ -22,7 +22,7 @@ Options -Indexes
 </IfModule>
 
 # Jangan pernah layani berkas konfigurasi / SQL / skrip pembantu
-<FilesMatch "^(config\.php|config\.example\.php|bootstrap\.php|.*\.sql)$">
+<FilesMatch "^(config\.php|config\.example\.php|bootstrap\.php|data-path\.php|.*\.sql)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

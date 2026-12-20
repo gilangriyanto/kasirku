@@ -9,6 +9,7 @@ import {
   resetDb,
   shot,
   sql,
+  API_BASE,
 } from "./helpers";
 
 test.beforeEach(() => resetDb());
@@ -89,6 +90,6 @@ test("Kasir tidak bisa membuka Kas maupun memanggil API-nya", async ({ page }) =
   await login(page, KASIR);
   await page.goto("/kas");
   await expect(page).not.toHaveURL(/\/kas$/);
-  const r = await page.request.get("http://127.0.0.1:8188/api/cash");
+  const r = await page.request.get(`${API_BASE}/api/cash`);
   expect([401, 403]).toContain(r.status());
 });

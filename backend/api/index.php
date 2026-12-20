@@ -114,6 +114,9 @@ try {
         ['GET', '#^auth/me$#', fn($u) => ['user' => $u, 'shift' => ShiftService::activeFor($u['id']), 'system' => SystemService::status()]],
         ['GET', '#^system/status$#', null],
         ['GET', '#^system/plan$#', fn($u) => SystemService::plan($u, $cfg)],
+        ['GET', '#^backups$#', fn($u) => SystemService::backupList($u, $cfg)],
+        ['POST', '#^backups$#', fn($u) => SystemService::backupCreate($u, $cfg)],
+        ['GET', '#^backups/([A-Za-z0-9._-]+)$#', fn($u, $p) => SystemService::backupDownload($u, $cfg, (string) $p[0])],
         ['POST', '#^system/migrate$#', null],
         ['POST', '#^auth/logout$#', null],
         ['POST', '#^auth/password$#', null],
@@ -274,6 +277,12 @@ try {
     if ($path === 'sales/quote') {
         // hitung ulang saja, tidak menyimpan apa pun: tidak memakai Idempotency-Key
         respond(200, ['data' => SaleService::quote($user, $body)]);
+    }
+
+    if ($method === 'POST' && $path === 'backups') {
+        // Membuat cadangan memakai snapshot transaksinya sendiri, jadi tidak boleh dibungkus transaksi Idempotency
+        // (itu memutus snapshot dan membuat respons 500). Mengulang hanya menghasilkan satu berkas cadangan lagi: aman.
+        respond(200, ['data' => SystemService::backupCreate($user, $cfg)]);
     }
 
     $handler = $routes[$matched][2];

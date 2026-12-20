@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { KASIR, PEMILIK, login, resetDb, shot, sql, stockOf } from "./helpers";
+import { KASIR, PEMILIK, login, resetDb, shot, sql, stockOf, API_BASE } from "./helpers";
 
 test.beforeEach(() => resetDb());
 test.use({ viewport: { width: 1366, height: 1000 } });
@@ -112,6 +112,6 @@ test("Kasir tidak bisa membuka Pembelian maupun memanggil API-nya", async ({ pag
   await login(page, KASIR);
   await page.goto("/pembelian");
   await expect(page).not.toHaveURL(/\/pembelian$/);
-  const r = await page.request.get("http://127.0.0.1:8188/api/purchases");
+  const r = await page.request.get(`${API_BASE}/api/purchases`);
   expect([401, 403]).toContain(r.status());
 });
