@@ -3,7 +3,16 @@ import type { SaleResult, StoreSettings } from "@/lib/types";
 import { dateTime, METHOD_LABEL, qtyText, rupiah } from "@/lib/format";
 
 /** Struk dari data transaksi di server (snapshot saat transaksi: tidak berubah walau katalog berubah). Profil toko dari pengaturan. */
-export function Receipt({ sale, settings }: { sale: SaleResult; settings: StoreSettings }) {
+export function Receipt({
+  sale,
+  settings,
+  copy = false,
+}: {
+  sale: SaleResult;
+  settings: StoreSettings;
+  /** Cetak ulang: diberi label SALINAN supaya tidak dikira struk asli. */
+  copy?: boolean;
+}) {
   const paper = settings.paper === "80mm" ? "80mm" : "58mm";
   const showLogo = settings.show_logo !== "0";
   const voided = sale.status === "void";
@@ -21,6 +30,11 @@ export function Receipt({ sale, settings }: { sale: SaleResult; settings: StoreS
         {settings.phone && <p>{settings.phone}</p>}
       </div>
       <div className="receipt-rule" />
+      {copy && (
+        <p className="receipt-copy">
+          <strong>*** SALINAN ***</strong>
+        </p>
+      )}
       {voided && (
         <p>
           <strong>*** TRANSAKSI DIBATALKAN ***</strong>
@@ -103,6 +117,20 @@ export function Receipt({ sale, settings }: { sale: SaleResult; settings: StoreS
         </div>
       )}
       {sale.method === "bon" && sale.due_date && <p>Bon — jatuh tempo {sale.due_date}</p>}
+      {sale.returns && sale.returns.length > 0 && (
+        <>
+          <div className="receipt-rule" />
+          <p>Retur:</p>
+          {sale.returns.map((r) => (
+            <div className="total-row" key={r.id}>
+              <span>
+                {r.product_name} <span className="nowrap">{qtyText(r.qty)}</span>
+              </span>
+              <span className="nowrap">− {rupiah(r.refund_amount)}</span>
+            </div>
+          ))}
+        </>
+      )}
       <div className="receipt-rule" />
       {settings.footer && <p className="receipt-footer">{settings.footer}</p>}
     </div>

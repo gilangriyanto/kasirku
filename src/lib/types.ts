@@ -80,6 +80,8 @@ export type SaleItem = {
   sold_unit?: string | null;
   sold_unit_qty?: string | null;
   group_discount?: number;
+  returned_qty?: string;
+  refunded_amount?: number;
 };
 
 /** Jawaban checkout / quote / detail transaksi. */
@@ -106,6 +108,53 @@ export type SaleResult = {
   items: SaleItem[];
   warnings: string[];
   needs_pin?: { type: "discount" | "credit"; message: string }[];
+  // Hanya pada detail transaksi (GET sales/{id})
+  cashier_id?: number;
+  paid_total?: number;
+  returned_total?: number;
+  void_reason?: string | null;
+  voided_by_name?: string | null;
+  shift_closed?: boolean;
+  pay_status?: string;
+  payments?: {
+    id: number;
+    amount: number;
+    method: string;
+    paid_at: string;
+    user_name: string | null;
+  }[];
+  returns?: {
+    id: number;
+    sale_item_id: number;
+    product_name: string;
+    qty: string;
+    refund_amount: number;
+    debt_reduction: number;
+    cash_refund: number;
+    note: string;
+    created_at: string;
+    user_name: string | null;
+  }[];
+};
+
+export type SaleRow = {
+  id: number;
+  invoice_no: string;
+  sold_at: string;
+  cashier_id: number;
+  cashier_name: string;
+  customer_name: string | null;
+  method: "cash" | "qris" | "transfer" | "bon";
+  total: number;
+  returned_total: number;
+  net_total: number;
+  status: "completed" | "void";
+  pay_status: string;
+  void_reason: string | null;
+  item_count: number;
+};
+export type SalesPage = Page<SaleRow> & {
+  summary: { completed: number; voided: number; gross: number; returned: number; net: number };
 };
 
 export type HeldSummary = {

@@ -6,7 +6,7 @@ const CASHIER_PAGES = ["/kasir", "/riwayat", "/pelanggan", "/shift"];
 const OWNER_ONLY_PAGES = ["/pembaruan"];
 
 /** Halaman yang sudah tersambung ke API. Selain ini menampilkan "belum tersambung" (kecuali VITE_DEMO_PAGES=1). */
-export const CONNECTED_PAGES = ["/kasir", "/shift", "/pembaruan"];
+export const CONNECTED_PAGES = ["/kasir", "/shift", "/pembaruan", "/riwayat"];
 
 export function canOpen(role: Role, path: string): boolean {
   if (path === "/login") return true;

@@ -1,4 +1,3 @@
-import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import {
   addProduct,
@@ -8,22 +7,14 @@ import {
   resetDb,
   setQty,
   settledTotal,
+  shot,
   sql,
 } from "./helpers";
 
 // Menghasilkan docs/screenshots/*.png dari aplikasi sungguhan (data contoh seed-dev.php).
-const out = (name: string) => path.resolve(import.meta.dirname, "..", "docs", "screenshots", name);
 
 test.use({ viewport: { width: 1366, height: 1000 } });
 test.beforeEach(() => resetDb());
-
-/** Foto layar yang rapi: toast sudah hilang, halaman di posisi paling atas. */
-async function shot(page: Page, file: string) {
-  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 });
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: out(file) });
-}
 
 async function fillDemoCart(page: Page) {
   const kabel = "Kabel NYA 1x1,5 mm (Supreme)";

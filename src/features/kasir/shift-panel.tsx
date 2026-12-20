@@ -119,7 +119,7 @@ export function ShiftSummaryDialog({ open, onClose }: { open: boolean; onClose: 
         </p>
       </Modal>
       <Modal title="Struk" open={!!receipt} onClose={() => setReceipt(null)}>
-        {receipt && <Receipt sale={receipt} settings={settings} />}
+        {receipt && <Receipt sale={receipt} settings={settings} copy />}
         <div className="modal-actions">
           <Button variant="outline" onClick={() => window.print()}>
             <Printer size={16} />

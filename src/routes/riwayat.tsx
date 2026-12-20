@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { History } from "@/features/pos-demo";
+import { History } from "@/features/riwayat";
 export const Route = createFileRoute("/riwayat")({
   head: () => ({
     meta: [

@@ -258,6 +258,44 @@ export const api = {
     request<T>("POST", path, body, opt),
 };
 
+/**
+ * Unduh berkas (mis. CSV) dari endpoint GET. Kesalahan server (403, 422, dll.) tetap menjadi pesan Indonesia,
+ * bukan berkas rusak. Mengembalikan nama berkas dari server.
+ */
+export async function download(path: string, query?: RequestOptions["query"]): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(buildUrl(path, query), { credentials: "include" });
+  } catch {
+    throw new ApiError(MESSAGES.network, "network", 0);
+  }
+  if (!res.ok) {
+    let msg: string | undefined;
+    try {
+      msg = ((await res.json()) as { error?: string }).error;
+    } catch {
+      msg = undefined;
+    }
+    if (res.status === 401) events.unauthorized.forEach((f) => f());
+    throw new ApiError(
+      msg ?? MESSAGES.server,
+      res.status === 403 ? "forbidden" : "client",
+      res.status,
+    );
+  }
+  const name =
+    /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "kasirku.csv";
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return name;
+}
+
 /** Pesan siap tampil dari error apa pun. */
 export function errorMessage(e: unknown): string {
   if (e instanceof ApiError) return e.message;

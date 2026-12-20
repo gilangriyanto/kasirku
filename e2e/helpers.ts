@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, request as pwRequest, type Locator, type Page } from "@playwright/test";
 
 export const DB = "kasirku_e2e_test";
 export const KASIR = { username: "kasir", password: "Kasir-Dev1" };
@@ -87,3 +87,52 @@ export async function payCash(page: Page, received?: string) {
 
 /** "Rp 10.000" -> 10000 */
 export const rp = (s: string) => Number(s.replace(/[^\d]/g, ""));
+
+/** Foto layar yang rapi: toast sudah hilang, halaman di posisi paling atas. Disimpan ke docs/screenshots. */
+export async function shot(page: Page, file: string) {
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(root, "docs", "screenshots", file) });
+}
+
+export const idOf = (table: string, col: string, val: string) =>
+  Number(sql(`SELECT id FROM ${table} WHERE ${col}='${val}'`));
+export const productId = (code: string) => idOf("products", "code", code);
+export const customerId = (name: string) =>
+  Number(sql(`SELECT id FROM customers WHERE name LIKE '${name}%' LIMIT 1`));
+
+/** Klien API langsung (tanpa browser) untuk menyiapkan data uji lewat backend asli. */
+export async function apiAs(who: { username: string; password: string }) {
+  const ctx = await pwRequest.newContext({ baseURL: "http://127.0.0.1:8188" });
+  const login = await ctx.post("/api/auth/login", { data: who });
+  const csrf = (await login.json()).data.user.csrf as string;
+  let n = 0;
+  const call = async <T = any>(method: "GET" | "POST", url: string, data?: unknown): Promise<T> => {
+    const res =
+      method === "GET"
+        ? await ctx.get("/api/" + url)
+        : await ctx.post("/api/" + url, {
+            data: data ?? {},
+            headers: {
+              "X-CSRF-Token": csrf,
+              "Idempotency-Key": `e2e-${Date.now()}-${++n}-${Math.random().toString(36).slice(2, 8)}`,
+            },
+          });
+    const body = await res.json();
+    if (!res.ok()) throw new Error(`${method} ${url} -> ${res.status()}: ${body.error}`);
+    return body.data as T;
+  };
+  return {
+    get: <T = any>(u: string) => call<T>("GET", u),
+    post: <T = any>(u: string, d?: unknown) => call<T>("POST", u, d),
+    dispose: () => ctx.dispose(),
+  };
+}
+
+/** Pemilik/kasir membuka shift lewat API (diperlukan untuk transaksi, kas tunai, dll.). */
+export async function openShiftApi(who: { username: string; password: string }, cash = 100000) {
+  const a = await apiAs(who);
+  await a.post("shifts/open", { opening_cash: cash });
+  return a;
+}
