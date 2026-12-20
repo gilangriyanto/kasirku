@@ -114,7 +114,10 @@ export function Reports() {
         }
       />
       <TabsBar tabs={TABS.map((t) => t.label)} active={tab} onChange={setTab} />
-      <div className="panel filter-panel">
+      <div
+        className="panel filter-panel"
+        style={Object.values(USES).some((l) => l.includes(name)) ? undefined : { display: "none" }}
+      >
         {USES.range.includes(name) && (
           <>
             <Field label="Dari">

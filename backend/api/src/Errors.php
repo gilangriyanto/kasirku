@@ -6,6 +6,9 @@ namespace Kasirku;
 /** Pelanggaran aturan bisnis / input tidak valid (HTTP 422). */
 class DomainError extends \RuntimeException {}
 
+/** Uang keluar dari laci butuh pilihan sumber uang (HTTP 422, code cash_source_required). */
+final class CashSourceRequired extends DomainError {}
+
 /** Pengguna login tetapi tidak berhak (HTTP 403). */
 class ForbiddenError extends \RuntimeException {}
 

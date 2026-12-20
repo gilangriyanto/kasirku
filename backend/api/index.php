@@ -22,6 +22,7 @@ use Kasirku\SystemService;
 use Kasirku\Maintenance;
 use Kasirku\MasterService;
 use Kasirku\PinRequiredError;
+use Kasirku\CashSourceRequired;
 use Kasirku\ProductCsv;
 use Kasirku\ProductService;
 use Kasirku\RawResponse;
@@ -172,8 +173,8 @@ try {
         ['POST', '#^sales/quote$#', null],
         ['GET', '#^sales$#', fn($u, $p, $b, $q) => ($q['format'] ?? '') === 'csv' ? HistoryService::salesCsv($u, $q) : HistoryService::sales($u, $q)],
         ['GET', '#^sales/(\d+)$#', fn($u, $p) => HistoryService::sale($u, (int) $p[0])],
-        ['POST', '#^sales/(\d+)/void$#', fn($u, $p, $b) => SaleService::void($u, (int) $p[0], (string) ($b['reason'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null)],
-        ['POST', '#^sales/items/(\d+)/return$#', fn($u, $p, $b) => SaleService::returnItem($u, (int) $p[0], $b['qty'] ?? null, (string) ($b['note'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null)],
+        ['POST', '#^sales/(\d+)/void$#', fn($u, $p, $b) => SaleService::void($u, (int) $p[0], (string) ($b['reason'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null, isset($b['cash_source']) ? (string) $b['cash_source'] : null)],
+        ['POST', '#^sales/items/(\d+)/return$#', fn($u, $p, $b) => SaleService::returnItem($u, (int) $p[0], $b['qty'] ?? null, (string) ($b['note'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null, isset($b['cash_source']) ? (string) $b['cash_source'] : null)],
 
         ['POST', '#^held$#', fn($u, $p, $b) => HeldCartService::hold($u, $b)],
         ['GET', '#^held$#', fn($u) => HeldCartService::list($u)],
@@ -317,6 +318,8 @@ try {
     respond(429, ['error' => $e->getMessage()]);
 } catch (ConflictError $e) {
     respond(409, ['error' => $e->getMessage(), 'code' => 'in_progress']);
+} catch (CashSourceRequired $e) {
+    respond(422, ['error' => $e->getMessage(), 'code' => 'cash_source_required']);
 } catch (DomainError $e) {
     respond(422, ['error' => $e->getMessage()]);
 } catch (Throwable $e) {

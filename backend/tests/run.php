@@ -1159,9 +1159,10 @@ t('Void tunai: alasan wajib, stok & kas dibalik, transaksi tetap ada, tidak bisa
     eq($row['status'], 'void', 'status void');
     eq($row['void_reason'], 'Salah input barang', 'alasan tersimpan');
     eq((int) $row['voided_by'], 1, 'siapa yang membatalkan');
-    eq(drawer(1) - 0, -$s['total'], 'kas keluar masuk ke shift pelaku (Pemilik)');
-    eq(drawer(2), $before, 'entri kas lama tidak diubah (append-only)');
-    eq(drawer(1) + drawer(2), 0, 'total kas bersih nol');
+    eq(drawer(1), 0, 'Pemilik yang mem-void: laci Pemilik tidak disentuh');
+    eq(drawer(2), 0, 'kas keluar dicatat di shift ASAL (kasir, masih terbuka): 87.500 masuk, 87.500 keluar');
+    eq($before, 87500, 'sebelum void laci kasir berisi hasil penjualan');
+    eq(count_of('cash_entries'), 2, 'entri lama tidak diubah (append-only): satu masuk, satu keluar');
     eq((int) Db::one("SELECT COUNT(*) c FROM stock_movements WHERE type='sale_void'")['c'], 2, 'mutasi stok void');
     throws(DomainError::class, fn() => SaleService::void($o, (int) $s['id'], 'lagi'), 'sudah dibatalkan');
     eq(stock(2), 20, 'stok tidak bertambah dua kali');
@@ -1239,7 +1240,9 @@ t('Void setelah shift ditutup: kasir ditolak walau punya PIN; Pemilik boleh dan 
     throws(ForbiddenError::class, fn() => SaleService::void($c, (int) $s['id'], 'telat', '482913'), 'sudah ditutup');
     eq(Db::one('SELECT status FROM sales WHERE id = ?', [$s['id']])['status'], 'completed', 'tetap selesai');
     eq(count(audits('pin_approval')), 0, 'PIN tidak dipakai');
-    SaleService::void($o, (int) $s['id'], 'koreksi Pemilik');
+    throws(\Kasirku\CashSourceRequired::class, fn() => SaleService::void($o, (int) $s['id'], 'koreksi Pemilik'), 'sumber uang');
+    eq(Db::one('SELECT status FROM sales WHERE id = ?', [$s['id']])['status'], 'completed', 'tanpa pilihan sumber: ditolak, tidak ada yang berubah');
+    SaleService::void($o, (int) $s['id'], 'koreksi Pemilik', null, 'active_shift');
     eq(Db::one('SELECT status FROM sales WHERE id = ?', [$s['id']])['status'], 'void', 'Pemilik berhasil');
     eq(stock(2), 20, 'stok kembali');
     $a = audits('sale_void_closed_shift');
@@ -1247,7 +1250,121 @@ t('Void setelah shift ditutup: kasir ditolak walau punya PIN; Pemilik boleh dan 
     eq(json_decode($a[0]['after_json'], true)['shift_was_closed'], true, 'penanda shift sudah ditutup');
     // shift yang sudah ditutup tidak berubah: kas koreksi masuk ke shift aktif Pemilik
     eq(drawer((int) $closed['id']), 50000, 'kas shift tertutup tidak berubah (modal tidak dihitung di kas)');
-    eq(drawer(1), -50000, 'koreksi tercatat di shift aktif Pemilik');
+    eq(drawer(1), -50000, 'koreksi tercatat di shift aktif Pemilik (sumber dipilih)');
+});
+
+t('Retur tunai: shift asal masih terbuka -> kas keluar di shift asal, walau pelaku Pemilik atau kasir lain', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2)]]);
+    SaleService::returnItem($o, (int) $s['items'][0]['id'], 1);
+    eq(drawer(2), 25000, '50.000 masuk, 25.000 retur keluar dari laci kasir (shift asal)');
+    eq(drawer(1), 0, 'laci Pemilik tidak disentuh');
+    $a = audits('sale_return');
+    $x = json_decode($a[0]['after_json'], true);
+    eq([$x['cash_source'], $x['cash_shift_id']], ['origin_shift', 2], 'audit: sumber uang = shift asal');
+    // sumber yang dikirim diabaikan saat shift asal terbuka
+    SaleService::returnItem($o, (int) $s['items'][0]['id'], 1, '', null, 'owner_cash');
+    eq(drawer(2), 0, 'tetap di shift asal');
+    eq(count_of('cash_entries'), 3, 'tidak ada entri Dana Pemilik');
+});
+
+t('Shift asal tertutup: void/retur tunai WAJIB memilih sumber uang; tanpa pilihan ditolak tanpa efek apa pun', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2)]]);
+    $closed = ShiftService::close($c, 250000);
+    $entries = count_of('cash_entries');
+    $item = (int) $s['items'][0]['id'];
+    // retur oleh Pemilik tanpa pilihan
+    throws(\Kasirku\CashSourceRequired::class, fn() => SaleService::returnItem($o, $item, 1), 'sumber uang');
+    throws(\Kasirku\CashSourceRequired::class, fn() => SaleService::void($o, (int) $s['id'], 'batal'), 'sumber uang');
+    eq(stock(2), 18, 'stok tidak berubah (transaksi dibatalkan)');
+    eq(count_of('cash_entries'), $entries, 'tidak ada entri kas');
+    eq(count_of('sale_returns'), 0, 'tidak ada baris retur');
+    eq(Db::one('SELECT status FROM sales WHERE id = ?', [$s['id']])['status'], 'completed', 'masih selesai');
+    throws(DomainError::class, fn() => SaleService::returnItem($o, $item, 1, '', null, 'laci_lain'), 'tidak dikenal');
+
+    // laci shift aktif: harus punya shift aktif
+    ShiftService::close($o, 0); // Pemilik tidak punya shift aktif lagi
+    throws(DomainError::class, fn() => SaleService::returnItem($o, $item, 1, '', null, 'active_shift'), 'tidak punya shift aktif');
+    eq(stock(2), 18, 'tetap tidak berubah');
+    ShiftService::open($o, 0);
+    $new = ShiftService::activeFor(1);
+    SaleService::returnItem($o, $item, 1, '', null, 'active_shift');
+    eq(drawer((int) $new['id']), -25000, 'uang keluar dari laci shift aktif pelaku');
+    eq(drawer((int) $closed['id']), 50000, 'shift tertutup tidak disentuh');
+    eq(stock(2), 19, 'stok kembali');
+
+    // kas Pemilik di luar laci: dua entri tanpa shift, saldo laci tidak berubah, sumbernya tercatat
+    $before = ReportService::cashBalance();
+    SaleService::returnItem($o, $item, 1, '', null, 'owner_cash');
+    eq(ReportService::cashBalance(), $before, 'saldo buku kas tidak berubah (keluar + dana Pemilik)');
+    $rows = Db::all("SELECT direction, category, amount, shift_id, source_type, source_id, note FROM cash_entries WHERE shift_id IS NULL ORDER BY id");
+    eq(count($rows), 2, 'dua entri tanpa shift');
+    eq([$rows[0]['direction'], $rows[0]['category'], (int) $rows[0]['amount']], ['out', 'Retur Penjualan', 25000], 'keluar');
+    eq([$rows[1]['direction'], $rows[1]['category'], (int) $rows[1]['amount']], ['in', 'Dana Pemilik', 25000], 'masuk dana Pemilik');
+    eq([$rows[0]['source_type'], (int) $rows[0]['source_id']], ['sale_return', (int) $s['id']], 'sumbernya menunjuk transaksi');
+    eq(stripos($rows[0]['note'], 'kas Pemilik di luar laci') !== false, true, 'catatan menyebut sumbernya');
+    eq(drawer((int) $closed['id']), 50000, 'shift tertutup tetap tidak disentuh');
+    $all = audits('sale_return');
+    $x = json_decode(end($all)['after_json'], true);
+    eq($x['cash_source'], 'owner_cash', 'audit mencatat sumber');
+});
+
+t('Shift asal tertutup: kasir hanya bisa laci shift-nya sendiri; kas Pemilik hanya dengan PIN Pemilik yang sah', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    \Kasirku\PinService::set($o, PASSWORD, '482913');
+    $s = SaleService::checkout($o, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 3)]]);
+    ShiftService::close($o, 75000); // shift Pemilik (asal) ditutup; kasir masih punya shift aktif
+    $item = (int) $s['items'][0]['id'];
+    eq(reasonOf(fn() => SaleService::returnItem($c, $item, 1)), 'pin_required', 'retur kasir tetap butuh PIN dulu');
+    // dengan PIN tetapi tanpa pilihan sumber
+    throws(\Kasirku\CashSourceRequired::class, fn() => SaleService::returnItem($c, $item, 1, '', '482913'));
+    // PIN sah + kas Pemilik: boleh
+    SaleService::returnItem($c, $item, 1, '', '482913', 'owner_cash');
+    eq(count(Db::all('SELECT id FROM cash_entries WHERE shift_id IS NULL')), 2, 'kas Pemilik dicatat');
+    // laci kasir sendiri
+    SaleService::returnItem($c, $item, 1, '', '482913', 'active_shift');
+    eq(drawer(2), -25000, 'laci shift aktif kasir');
+    // mode "free": tanpa PIN, kas Pemilik DITOLAK, laci sendiri boleh
+    \Kasirku\SettingsService::update($o, ['cashier_return' => 'free']);
+    throws(ForbiddenError::class, fn() => SaleService::returnItem($c, $item, 1, '', null, 'owner_cash'), 'Kas Pemilik');
+    eq(stock(2), 19, 'stok hanya bertambah untuk retur yang berhasil (dua kali)');
+});
+
+t('Penguncian shift tertutup: tidak ada transaksi/kas baru yang masuk, hasil hitung tetap', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $s = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2)]]);
+    $r = ShiftService::close($c, 240000);
+    $sid = (int) $r['id'];
+    $snap = fn() => [
+        Db::one('SELECT status, expected_cash, counted_cash, closed_at FROM shifts WHERE id = ?', [$sid]),
+        (int) Db::one('SELECT COUNT(*) c FROM sales WHERE shift_id = ?', [$sid])['c'],
+        drawer($sid),
+        (int) Db::one('SELECT COUNT(*) c FROM cash_entries WHERE shift_id = ?', [$sid])['c'],
+    ];
+    $before = $snap();
+    eq($before[0]['status'], 'closed', 'ditutup');
+    // 1. dua kali tutup
+    throws(DomainError::class, fn() => ShiftService::close($c, 1), 'Tidak ada shift aktif');
+    // 2. kasir tanpa shift aktif tidak bisa menjual (tidak menempel ke shift tertutup)
+    throws(DomainError::class, fn() => SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]), 'Buka shift');
+    // 3. kas manual oleh kasir tanpa shift aktif tidak menempel ke shift tertutup
+    // (kasir tidak punya izin kas; Pemilik punya shift aktif sendiri)
+    CashService::manual($o, 'in', 'Lain', 'Setoran', 1000);
+    // 4. void/retur oleh kasir atas transaksi shift tertutup ditolak
+    throws(ForbiddenError::class, fn() => SaleService::void($c, (int) $s['id'], 'telat'), 'sudah ditutup');
+    // 5. void/retur oleh Pemilik: uang keluar tidak pernah ke shift tertutup
+    SaleService::returnItem($o, (int) $s['items'][0]['id'], 1, '', null, 'owner_cash');
+    SaleService::void($o, (int) $s['id'], 'koreksi', null, 'owner_cash');
+    // 6. shift baru kasir tidak mengubah shift lama
+    ShiftService::open($c, 50000);
+    SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+    eq($snap(), $before, 'shift tertutup tidak berubah sedikit pun: status, hasil hitung, jumlah transaksi, kas');
 });
 
 t('Race: dua permintaan void bersamaan -> hanya satu yang berhasil, stok & kas tidak ganda', function () {
@@ -2532,13 +2649,13 @@ t('Shift (Pemilik): daftar semua shift dengan selisih blind count, detail per me
     eq(count($open['items']), 2, 'dua shift berjalan (Pemilik dan kasir)');
     $mine = array_values(array_filter($open['items'], fn($s) => $s['user_id'] === (int) $c['id']))[0];
     eq([$mine['status'], $mine['counted_cash'], $mine['difference'], $mine['sales_count'], $mine['void_count']], ['active', null, null, 2, 1], 'shift berjalan: belum ada hitungan fisik');
-    // uang kembalian void dicatat di shift milik yang mem-void (Pemilik), sehingga laci kasir tetap +25.000 dari penjualan yang di-void; QRIS bukan kas
-    eq($mine['expected_cash'], 200000 + 50000 + 25000, 'yang diharapkan live: modal + kas tunai shift ini');
-    $r = ShiftService::close($c, 265000); // kurang 10.000
+    // QRIS bukan kas; void tunai oleh Pemilik dicatat di shift asal (laci yang sama secara fisik)
+    eq($mine['expected_cash'], 200000 + 50000, 'yang diharapkan live: modal + kas tunai shift ini (void tunai dikeluarkan dari shift asal)');
+    $r = ShiftService::close($c, 240000); // kurang 10.000
     eq($r['difference'], -10000, 'selisih saat tutup');
     $closed = HistoryService::shifts($o, ['status' => 'closed', 'user_id' => (int) $c['id']]);
     eq(count($closed['items']), 1, 'filter user + status');
-    eq([$closed['items'][0]['expected_cash'], $closed['items'][0]['counted_cash'], $closed['items'][0]['difference']], [275000, 265000, -10000], 'hasil blind count tersimpan');
+    eq([$closed['items'][0]['expected_cash'], $closed['items'][0]['counted_cash'], $closed['items'][0]['difference']], [250000, 240000, -10000], 'hasil blind count tersimpan');
     $d = HistoryService::shift($o, (int) $mine['id']);
     eq(array_column($d['by_method'], 'total', 'method'), ['cash' => 50000, 'qris' => 25000], 'total per metode (void tidak dihitung)');
     eq(count($d['sales']), 3, 'semua transaksi shift termasuk void');

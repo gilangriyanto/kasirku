@@ -14,11 +14,13 @@ export function useWrite() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
+  const [code, setCode] = useState("");
   const run = async <T,>(path: string, body: unknown): Promise<T | undefined> => {
     if (busy) return undefined;
     const key = attempt.current.keyFor({ path, body });
     setBusy(true);
     setError("");
+    setCode("");
     try {
       const r = await api.post<T>(path, body, { idempotencyKey: key });
       attempt.current.done();
@@ -26,13 +28,53 @@ export function useWrite() {
       return r;
     } catch (e) {
       setUncertain(e instanceof ApiError && e.uncertain);
+      setCode(e instanceof ApiError ? (e.code ?? "") : "");
       setError(errorMessage(e));
       return undefined;
     } finally {
       setBusy(false);
     }
   };
-  return { run, busy, error, setError, uncertain };
+  return { run, busy, error, setError, uncertain, code };
+}
+
+/** Pilihan sumber uang yang dikembalikan ke pelanggan bila shift asal transaksi sudah ditutup. */
+export function CashSourcePicker({
+  value,
+  onChange,
+  allowOwnerCash,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  allowOwnerCash: boolean;
+}) {
+  const opts = [
+    { v: "active_shift", label: "Laci shift saya yang sedang aktif" },
+    ...(allowOwnerCash
+      ? [{ v: "owner_cash", label: "Kas Pemilik di luar laci (tercatat di buku kas)" }]
+      : []),
+  ];
+  return (
+    <fieldset className="field" style={{ border: 0, padding: 0, margin: "8px 0" }}>
+      <legend>Sumber uang yang dikembalikan</legend>
+      <p className="field-hint">
+        Shift asal transaksi ini sudah ditutup, jadi pilih dari mana uangnya diambil.
+      </p>
+      {opts.map((o) => (
+        <div className="checkbox-label" key={o.v}>
+          <input
+            type="radio"
+            style={{ width: "auto", flex: "none" }}
+            id={"cash-source-" + o.v}
+            name="cash-source"
+            checked={value === o.v}
+            onChange={() => onChange(o.v)}
+          />
+          <label htmlFor={"cash-source-" + o.v}>{o.label}</label>
+        </div>
+      ))}
+    </fieldset>
+  );
 }
 
 export function FormError({ message, uncertain }: { message: string; uncertain?: boolean }) {

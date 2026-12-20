@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Printer, RotateCcw, Search, Ban } from "lucide-react";
 import { toast } from "sonner";
@@ -9,7 +9,15 @@ import type { SaleItem, SaleResult, SalesPage } from "@/lib/types";
 import { Button, Field, Heading, Input, Modal, Select, Status } from "./ui";
 import { Receipt } from "./kasir/receipt";
 import { useDebounced } from "./kasir/use-debounced";
-import { DownloadButton, FormError, PayStatus, PinField, ServerTable, useWrite } from "./ops/kit";
+import {
+  CashSourcePicker,
+  DownloadButton,
+  FormError,
+  PayStatus,
+  PinField,
+  ServerTable,
+  useWrite,
+} from "./ops/kit";
 
 type User = { id: number; name: string; role: string; active: boolean };
 
@@ -322,7 +330,12 @@ function ReturnDialog({
   const [qty, setQty] = useState(qtyText(String(left)));
   const [note, setNote] = useState("");
   const [pin, setPin] = useState("");
+  const [cashSource, setCashSource] = useState("");
   const needPin = user?.role !== "owner" && (settings["cashier_return"] ?? "pin") === "pin";
+  const askSource = w.code === "cash_source_required";
+  useEffect(() => {
+    if (w.code === "pin_invalid" || w.code === "pin_required") setPin("");
+  }, [w.code]);
   const v = qty.trim().replace(",", ".");
   const qtyOk = /^\d+(\.\d{1,3})?$/.test(v) && Number(v) > 0 && Number(v) <= left + 1e-9;
   const submit = async () => {
@@ -337,6 +350,7 @@ function ReturnDialog({
         qty: v,
         note: note.trim(),
         ...(needPin ? { owner_pin: pin } : {}),
+        ...(cashSource ? { cash_source: cashSource } : {}),
       },
     );
     if (r) {
@@ -347,7 +361,7 @@ function ReturnDialog({
       );
       refresh();
       onClose();
-    } else if (needPin) setPin("");
+    }
   };
   return (
     <Modal title={"Retur " + item.product_name} open onClose={() => !w.busy && onClose()}>
@@ -373,6 +387,13 @@ function ReturnDialog({
       </Field>
       {needPin && (
         <PinField value={pin} onChange={setPin} hint="Retur oleh kasir memerlukan PIN Pemilik." />
+      )}
+      {askSource && (
+        <CashSourcePicker
+          value={cashSource}
+          onChange={setCashSource}
+          allowOwnerCash={user?.role === "owner" || needPin}
+        />
       )}
       <FormError message={w.error} uncertain={w.uncertain} />
       <div className="modal-actions">
@@ -401,13 +422,19 @@ function VoidDialog({
   const w = useWrite();
   const [reason, setReason] = useState("");
   const [pin, setPin] = useState("");
+  const [cashSource, setCashSource] = useState("");
   const needPin = user?.role !== "owner" && (settings["cashier_void"] ?? "pin") === "pin";
+  const askSource = w.code === "cash_source_required";
+  useEffect(() => {
+    if (w.code === "pin_invalid" || w.code === "pin_required") setPin("");
+  }, [w.code]);
   const submit = async () => {
     if (!reason.trim()) return w.setError("Alasan pembatalan wajib diisi.");
     if (needPin && !/^\d{6}$/.test(pin)) return w.setError("Isi PIN Pemilik 6 angka.");
     const r = await w.run<{ cash_returned: number }>(`sales/${sale.id}/void`, {
       reason: reason.trim(),
       ...(needPin ? { owner_pin: pin } : {}),
+      ...(cashSource ? { cash_source: cashSource } : {}),
     });
     if (r) {
       toast.success(
@@ -419,7 +446,7 @@ function VoidDialog({
       refresh();
       onClose();
       onDone();
-    } else if (needPin) setPin("");
+    }
   };
   return (
     <Modal
@@ -444,6 +471,13 @@ function VoidDialog({
           value={pin}
           onChange={setPin}
           hint="Pembatalan oleh kasir memerlukan PIN Pemilik."
+        />
+      )}
+      {askSource && (
+        <CashSourcePicker
+          value={cashSource}
+          onChange={setCashSource}
+          allowOwnerCash={user?.role === "owner" || needPin}
         />
       )}
       <FormError message={w.error} uncertain={w.uncertain} />

@@ -312,11 +312,52 @@ final class SaleService
         return $s;
     }
 
+    /**
+     * Catat uang tunai yang KELUAR karena void/retur, di laci yang benar.
+     *  - Shift asal transaksi masih terbuka: dicatat di shift asal (laci fisiknya sama).
+     *  - Shift asal sudah ditutup (atau transaksi tanpa shift): pelaku WAJIB memilih $cashSource:
+     *      'active_shift' = laci shift pelaku yang sedang aktif;
+     *      'owner_cash'   = kas Pemilik di luar laci (hanya Pemilik, atau kasir dengan PIN Pemilik yang sah di permintaan ini).
+     *    Kas Pemilik dicatat sebagai dua entri tanpa shift (keluar karena void/retur + masuk "Dana Pemilik"),
+     *    keduanya menunjuk transaksi sumbernya, sehingga saldo laci tidak berubah.
+     * Mengembalikan keterangan untuk audit.
+     */
+    private static function cashOut(array $actor, array $sale, int $amount, string $category, string $sourceType, ?string $cashSource, ?array $approvedBy): array
+    {
+        $origin = $sale['shift_id'] === null ? null : Db::one('SELECT id, status FROM shifts WHERE id = ? FOR UPDATE', [$sale['shift_id']]);
+        $uid = (int) $actor['id'];
+        $saleId = (int) $sale['id'];
+        if ($origin !== null && $origin['status'] === 'active') {
+            CashService::system('out', $category, $sale['invoice_no'], $amount, (int) $origin['id'], $sourceType, $saleId, $uid);
+            return ['cash_source' => 'origin_shift', 'cash_shift_id' => (int) $origin['id']];
+        }
+        if ($cashSource === 'active_shift') {
+            $shift = ShiftService::activeFor($uid);
+            if (!$shift) {
+                throw new DomainError('Anda tidak punya shift aktif. Buka shift dulu, atau minta Pemilik memakai kas Pemilik di luar laci.');
+            }
+            CashService::system('out', $category, $sale['invoice_no'], $amount, (int) $shift['id'], $sourceType, $saleId, $uid);
+            return ['cash_source' => 'active_shift', 'cash_shift_id' => (int) $shift['id']];
+        }
+        if ($cashSource === 'owner_cash') {
+            if (($actor['role'] ?? '') !== 'owner' && $approvedBy === null) {
+                throw new ForbiddenError('Kas Pemilik di luar laci hanya bisa dipilih oleh Pemilik atau dengan PIN Pemilik. Pilih laci shift Anda, atau minta Pemilik.');
+            }
+            CashService::system('out', $category, $sale['invoice_no'] . ' (dibayar dari kas Pemilik di luar laci)', $amount, null, $sourceType, $saleId, $uid);
+            CashService::system('in', 'Dana Pemilik', $sale['invoice_no'] . ' (pengganti ' . strtolower($category) . ')', $amount, null, $sourceType, $saleId, $uid);
+            return ['cash_source' => 'owner_cash', 'cash_shift_id' => null];
+        }
+        if ($cashSource !== null && $cashSource !== '') {
+            throw new DomainError('Sumber uang tidak dikenal. Pilih laci shift aktif atau kas Pemilik.');
+        }
+        throw new CashSourceRequired('Shift asal transaksi ini sudah ditutup. Pilih sumber uang yang dikembalikan ke pelanggan: laci shift Anda yang sedang aktif, atau kas Pemilik di luar laci.');
+    }
+
     /** Retur satu item penjualan (hanya Pemilik). */
-    public static function returnItem(array $actor, int $saleItemId, mixed $qtyIn, string $note = '', ?string $pin = null): array
+    public static function returnItem(array $actor, int $saleItemId, mixed $qtyIn, string $note = '', ?string $pin = null, ?string $cashSource = null): array
     {
         Permissions::require($actor, 'sale.return');
-        return Db::tx(function () use ($actor, $saleItemId, $qtyIn, $note, $pin) {
+        return Db::tx(function () use ($actor, $saleItemId, $qtyIn, $note, $pin, $cashSource) {
             $item = Db::one('SELECT * FROM sale_items WHERE id = ? FOR UPDATE', [$saleItemId]);
             if (!$item) {
                 throw new DomainError('Item transaksi tidak ditemukan.');
@@ -354,7 +395,6 @@ final class SaleService
             }
             $cashRefund = $refund - $debtReduction;
             $now = Db::now();
-            $shift = ShiftService::activeFor((int) $actor['id']);
 
             Db::run(
                 'UPDATE sale_items SET returned_qty = returned_qty + ?, refunded_amount = refunded_amount + ? WHERE id = ?',
@@ -370,13 +410,14 @@ final class SaleService
                 'INSERT INTO sale_returns (sale_id, sale_item_id, qty, refund_amount, debt_reduction, cash_refund, note, user_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
                 [$sale['id'], $saleItemId, Num::str($q), $refund, $debtReduction, $cashRefund, substr(trim($note), 0, 255), $actor['id'], $now]
             );
+            $cashInfo = ['cash_source' => null, 'cash_shift_id' => null];
             if ($cashRefund > 0 && in_array($sale['method'], ['cash', 'bon'], true)) {
-                CashService::system('out', 'Retur Penjualan', $sale['invoice_no'], $cashRefund, $shift['id'] ?? null, 'sale_return', (int) $sale['id'], (int) $actor['id']);
+                $cashInfo = self::cashOut($actor, $sale, $cashRefund, 'Retur Penjualan', 'sale_return', $cashSource, $approvedBy);
             }
             if ($approvedBy !== null) {
                 Approval::record($actor, $approvedBy, 'return', 'sale', (int) $sale['id'], ['invoice' => $sale['invoice_no'], 'item' => $saleItemId, 'qty' => Num::str($q)]);
             }
-            Audit::log($actor, 'sale_return', 'sale', (int) $sale['id'], null, ['item' => $saleItemId, 'qty' => Num::str($q), 'refund' => $refund]);
+            Audit::log($actor, 'sale_return', 'sale', (int) $sale['id'], null, ['item' => $saleItemId, 'qty' => Num::str($q), 'refund' => $refund, 'cash_refund' => $cashRefund] + $cashInfo);
             return ['refund' => $refund, 'debt_reduction' => $debtReduction, 'cash_refund' => $cashRefund];
         });
     }
@@ -386,14 +427,14 @@ final class SaleService
      * Tidak bisa dua kali. Bila shift asal sudah ditutup, hanya Pemilik yang boleh (dan tercatat khusus).
      * Kasir mengikuti pengaturan cashier_void (pin / off / free).
      */
-    public static function void(array $actor, int $saleId, string $reason, ?string $pin = null): array
+    public static function void(array $actor, int $saleId, string $reason, ?string $pin = null, ?string $cashSource = null): array
     {
         Permissions::require($actor, 'sale.void');
         $reason = trim($reason);
         if ($reason === '') {
             throw new DomainError('Alasan pembatalan wajib diisi.');
         }
-        return Db::tx(function () use ($actor, $saleId, $reason, $pin) {
+        return Db::tx(function () use ($actor, $saleId, $reason, $pin, $cashSource) {
             $sale = Db::one('SELECT * FROM sales WHERE id = ? FOR UPDATE', [$saleId]);
             if (!$sale) {
                 throw new DomainError('Transaksi tidak ditemukan.');
@@ -442,9 +483,9 @@ final class SaleService
             } else {
                 $cashBack = 0; // QRIS/transfer: tidak lewat laci; pengembalian dilakukan di luar kasir
             }
-            $shift = ShiftService::activeFor((int) $actor['id']);
+            $cashInfo = ['cash_source' => null, 'cash_shift_id' => null];
             if ($cashBack > 0) {
-                CashService::system('out', 'Void Penjualan', $sale['invoice_no'], $cashBack, $shift['id'] ?? null, 'sale_void', $saleId, (int) $actor['id']);
+                $cashInfo = self::cashOut($actor, $sale, $cashBack, 'Void Penjualan', 'sale_void', $cashSource, $approvedBy);
             }
 
             Db::run(
@@ -461,7 +502,7 @@ final class SaleService
                 'stock_restored' => $restored,
                 'shift_id' => $sale['shift_id'] === null ? null : (int) $sale['shift_id'],
                 'shift_was_closed' => $closedShift,
-            ]);
+            ] + $cashInfo);
             return ['id' => $saleId, 'invoice_no' => $sale['invoice_no'], 'status' => 'void', 'cash_returned' => $cashBack];
         });
     }
