@@ -4,6 +4,7 @@
     "src/**/*.tsx",
     "vite.config.ts",
     "playwright.config.ts",
+    "playwright.panduan.config.ts",
     "e2e/**/*.ts",
     "vitest.config.ts",
     "eslint.config.js"

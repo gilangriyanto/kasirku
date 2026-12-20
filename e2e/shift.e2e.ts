@@ -72,3 +72,28 @@ test("Shift (Kasir): hanya shift sendiri tanpa total tunai yang diharapkan; API 
   await expect(api.get("shifts")).rejects.toThrow(/403/);
   await expect(api.get("shifts/1")).rejects.toThrow(/403/);
 });
+
+test("Tutup shift lewat layar Kasir: hasil hitung laci terbaca sampai kasir menekan Selesai", async ({
+  page,
+}) => {
+  const k = await openShiftApi(KASIR, 100000);
+  const s = await k.post("sales", {
+    method: "cash",
+    received: 100000,
+    items: [{ product_id: productId("MCB-1P-10"), qty: "1" }],
+  });
+  const expected = 100000 + s.total;
+  await login(page, KASIR);
+  await page.goto("/kasir");
+  await page.getByRole("button", { name: "Tutup shift" }).click();
+  const dlg = page.getByRole("dialog", { name: "Tutup shift" });
+  await dlg.getByLabel("Uang fisik di laci").fill(String(expected - 2000));
+  await dlg.getByRole("button", { name: "Tutup Shift" }).click();
+  // hasil tetap tampil (tidak langsung diganti layar Buka Shift)
+  await expect(dlg.getByText("Seharusnya menurut sistem")).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(dlg.getByText("Selisih").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Buka Shift" })).toHaveCount(0);
+  await dlg.getByRole("button", { name: "Selesai" }).click();
+  await expect(page.getByRole("button", { name: "Buka Shift" })).toBeVisible();
+});

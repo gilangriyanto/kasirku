@@ -149,10 +149,14 @@ export function CloseShiftDialog({
   const [error, setError] = useState("");
   const [result, setResult] = useState<ShiftCloseResult | null>(null);
   const reset = () => {
+    const closed = result !== null;
     setCounted("");
     setError("");
     setResult(null);
     onClose();
+    // Sesi baru dimuat ulang SETELAH hasil tutup shift dibaca: begitu shift dianggap tertutup, halaman kasir
+    // diganti layar "Buka Shift" dan dialog hasil ikut hilang sebelum sempat terbaca.
+    if (closed) void refresh();
   };
   const submit = async () => {
     const n = parseMoney(counted);
@@ -162,7 +166,6 @@ export function CloseShiftDialog({
     try {
       setResult(await api.post<ShiftCloseResult>("shifts/close", { counted_cash: n }));
       void qc.invalidateQueries({ queryKey: ["shift-summary"] });
-      await refresh();
     } catch (e) {
       setError(errorMessage(e));
     } finally {

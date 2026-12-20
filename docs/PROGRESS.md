@@ -2,6 +2,13 @@
 
 > Baca file ini dulu di awal setiap sesi.
 
+## PDF panduan untuk client
+
+- Tiga PDF dibuat dari sumber Markdown: `npm run panduan:pdf` -> `dist-panduan/` (tidak masuk Git): Panduan Pemilik, Panduan Kasir, Kartu Ringkas Kasir (1 halaman A4). Sampul dari `docs/panduan/panduan.config.json` (kolom kosong tidak ditampilkan).
+- Foto layar panduan diambil ulang dengan `npm run panduan:foto` (data toko listrik, profil Toko Margo; tanpa password/PIN dev) ke `docs/panduan/gambar/`. Pemeriksaan visual per halaman: `npm run panduan:periksa -- <bagian nama berkas>`.
+- Sumber `docs/PANDUAN-*.md` ditulis ulang (koreksi klaim PIN, nama tombol disamakan dengan aplikasi, bahasa awam).
+- Bug ditemukan saat memotret dan diperbaiki: hasil hitung laci (Tutup shift lewat layar Kasir) hilang karena halaman langsung berganti ke Buka Shift; kini hasil tampil sampai kasir menekan Selesai (tes e2e baru). Tombol Koreksi saldo awal dipindah ke sel Faktur agar tidak terpotong.
+- Catatan: teks pratinjau impor di aplikasi masih menyebut `docs/template-data`; client tidak punya folder itu (template diserahkan bersama panduan).
 ## rc2 - koreksi saldo awal dan panduan pengguna
 
 - **Koreksi saldo awal oleh Pemilik** (`OpeningService`, `POST openings/{customers|suppliers}/{id}/correct`): ubah nominal/jatuh tempo atau batalkan, hanya selama belum ada pembayaran atau retur; wajib alasan dan PIN Pemilik (`Approval::confirmOwner`, PIN tetap diminta walau Pemilik); audit `opening_update`/`opening_cancel` dengan nilai sebelum/sesudah; tanpa gerakan kas/stok. UI: tombol "Koreksi saldo awal" di detail Pelanggan/Supplier. Tes backend dan e2e (`data-awal`, termasuk penolakan setelah ada pembayaran, PIN salah, tanpa alasan, kasir 403). Lihat `docs/DECISIONS.md`.

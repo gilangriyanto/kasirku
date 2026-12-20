@@ -567,19 +567,36 @@ function PartyDetail({
                   <th>Dibayar</th>
                   <th>Sisa</th>
                   <th>Status</th>
-                  <th>Saldo awal</th>
                 </tr>
               </thead>
               <tbody>
                 {d.invoices.length === 0 && (
                   <tr>
-                    <td colSpan={9}>Belum ada faktur.</td>
+                    <td colSpan={8}>Belum ada faktur.</td>
                   </tr>
                 )}
                 {d.invoices.map((i) => (
                   <tr key={i.id}>
                     <td>
                       <strong>{noOf(i)}</strong>
+                      {i.is_opening && (
+                        <div>
+                          <small className="field-hint">Saldo awal</small>{" "}
+                          {owner && i.paid_total === 0 && i.returned_total === 0 ? (
+                            <Button
+                              variant="outline"
+                              aria-label="Koreksi saldo awal"
+                              onClick={() => setCorrecting(i)}
+                            >
+                              Koreksi
+                            </Button>
+                          ) : (
+                            <small className="field-hint">
+                              sudah ada pembayaran: tidak bisa dikoreksi
+                            </small>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="nowrap">{dateTime(dateOf(i))}</td>
                     <td className="nowrap">{dueText(i.due_date)}</td>
@@ -591,21 +608,6 @@ function PartyDetail({
                     </td>
                     <td>
                       <PayStatus value={i.pay_status} />
-                    </td>
-                    <td>
-                      {i.is_opening ? (
-                        owner && i.paid_total === 0 && i.returned_total === 0 ? (
-                          <Button variant="outline" onClick={() => setCorrecting(i)}>
-                            Koreksi saldo awal
-                          </Button>
-                        ) : (
-                          <span className="field-hint">
-                            Saldo awal, sudah ada pembayaran: tidak bisa dikoreksi
-                          </span>
-                        )
-                      ) : (
-                        ""
-                      )}
                     </td>
                   </tr>
                 ))}

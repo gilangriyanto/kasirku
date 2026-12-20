@@ -1,162 +1,179 @@
 # Panduan Pemilik
 
-Panduan singkat untuk Pemilik toko. Bagian **A** dipakai sekali di hari pertama. Bagian **B** untuk kegiatan rutin. Bagian **C** soal keamanan dan cadangan data.
+## Sebelum mulai
 
-Yang perlu diingat:
-- Pemilik punya **PIN 6 angka**. PIN dipakai untuk menyetujui diskon besar, retur, dan pembatalan. Rahasiakan.
-- Semua perubahan penting tercatat di menu **Audit Log** (siapa, kapan, apa).
+Panduan ini untuk Pemilik toko. Bagian **A** dipakai sekali saja, di hari pertama. Bagian **B** untuk pekerjaan rutin. Bagian **C** tentang keamanan dan cadangan data.
 
----
+> **Penting:** Pemilik memegang **PIN** 6 angka. PIN dipakai kasir (diketik oleh Anda sendiri) untuk menyetujui diskon besar, retur, dan pembatalan. Rahasiakan PIN dan jangan dibagikan.
 
-# A. Hari pertama
+> **Tips:** Semua perubahan penting dicatat otomatis di menu **Audit Log**: siapa yang melakukan, kapan, dan apa yang berubah.
 
-## A1. Isi profil toko
+## A. Hari pertama
 
-1. Masuk sebagai Pemilik. Ganti password bawaan kalau diminta.
-2. Buka **Pengaturan** > **Profil Toko**.
-3. Isi nama toko, telepon, alamat, dan tulisan di bawah struk (contoh: "Terima kasih").
-4. Tekan simpan.
+### A1. Isi profil toko
 
-![Pengaturan](screenshots/39-pengaturan.png)
+1. Masuk sebagai Pemilik. Kalau diminta mengganti password bawaan, ikuti petunjuk di layar.
+2. Buka menu **Pengaturan**. Bagian pertama adalah **Profil Toko**.
+3. Isi **Nama toko**, **Telepon toko**, **Alamat**, dan **Footer struk** (tulisan di bagian bawah struk, misalnya ucapan terima kasih).
+4. Tekan **Simpan Pengaturan** di bagian bawah halaman.
 
-## A2. Atur aturan toko
+![Pengaturan, bagian Profil Toko. Data ini tampil di struk.](panduan/gambar/p02-profil-toko.png)
 
-Masih di **Pengaturan**. Cukup periksa satu per satu:
+### A2. Atur aturan toko
 
-1. **Ukuran kertas struk**: 58 mm atau 80 mm sesuai printer.
-2. **Aturan Kasir**: apakah kasir boleh retur/void (dengan PIN atau tidak), dan batas diskon tanpa PIN.
-3. **Bon**: lama tempo bon (hari) dan tindakan kalau pelanggan punya bon lewat tempo.
-4. Tekan simpan.
+Masih di halaman **Pengaturan**. Periksa satu per satu:
 
-Tidak yakin? Biarkan isian bawaan. Itu sudah aman.
+1. **Ukuran kertas struk**: pilih 58 mm atau 80 mm sesuai printer.
+2. **Aturan Kasir**: tentukan apakah kasir boleh melakukan **retur** dan **pembatalan**, dengan PIN Anda atau tanpa PIN. Tentukan juga **Batas diskon kasir tanpa PIN (%)**.
+3. **Bon dan Transaksi Ditahan**: isi **Tempo bon (hari)**, yaitu lama pelanggan boleh berutang, dan pilih sikap toko terhadap pelanggan yang bonnya sudah lewat tempo.
+4. Tekan **Simpan Pengaturan**.
 
-## A3. Buat akun kasir
+![Pengaturan, bagian Aturan Kasir dan Bon.](panduan/gambar/p03-aturan-kasir.png)
 
-1. Buka **Pengguna** > **Tambah Pengguna**.
-2. Isi nama, nama pengguna, password awal, pilih peran **Kasir**.
-3. Beri tahu kasir nama pengguna dan password-nya. Ia akan diminta menggantinya saat masuk pertama.
-4. **Satu orang satu akun.** Kasir berhenti bekerja? Tekan **Nonaktifkan** pada namanya.
+> **Tips:** Belum yakin? Biarkan isian bawaan. Isian itu sudah aman dan bisa diubah kapan saja.
 
-## A4. Masukkan data awal pakai template
+### A3. Buat akun kasir
 
-Template berupa file Excel/CSV. Ada di folder **docs/template-data** (produk.csv, pelanggan.csv, supplier.csv). Penjelasan kolom ada di `docs/TEMPLATE-DATA.md`.
+1. Buka menu **Pengguna**, lalu tekan **Tambah Pengguna**.
+2. Isi **Nama**, **Username**, dan **Password sementara**. Pastikan **Role** adalah **Kasir**.
+3. Tekan **Simpan**.
+4. Beri tahu kasir username dan password sementaranya. Saat masuk pertama kali, kasir diminta membuat password sendiri.
+5. Kasir berhenti bekerja? Tekan **Nonaktifkan** pada namanya. Kasir lupa password? Tekan **Reset password**.
 
-1. Buka template, isi datanya, simpan sebagai **CSV**.
-2. **Produk**: menu **Produk** > **Import CSV** > pilih file. Layar menampilkan **pratinjau**. Kalau ada baris salah, layar memberi tahu barisnya. Perbaiki file, pilih lagi. Kalau sudah benar tekan **Simpan**.
-3. **Pelanggan** (beserta bon awal): menu **Pelanggan** > **Import CSV**. Caranya sama.
-4. **Supplier** (beserta hutang awal): menu **Supplier** > **Import CSV**. Caranya sama.
+![Menambah akun kasir.](panduan/gambar/p04-tambah-pengguna.png)
 
-Penting:
-- Kalau ada satu baris salah, **tidak ada** yang tersimpan. Aman.
-- Stok awal produk tercatat sebagai "stok awal".
-- Bon awal dan hutang awal **tidak mengubah kas dan laporan penjualan**. Itu hanya catatan utang lama.
-- Impor pelanggan/supplier yang sama dua kali ditolak supaya saldo tidak ganda.
+> **Penting:** Satu orang, satu akun. Jangan biarkan kasir berbagi akun supaya jelas siapa melakukan apa.
 
-![Pratinjau impor](screenshots/14-produk-impor-pratinjau.png)
+### A4. Masukkan data awal dengan file template
 
-## A5. Salah ketik saldo awal? Koreksi
+Data produk, pelanggan, dan supplier bisa dimasukkan sekaligus dari file tabel. Template berupa tiga file (**produk.csv**, **pelanggan.csv**, **supplier.csv**) yang diberikan bersama panduan ini. Buka dengan Excel, isi, lalu simpan kembali sebagai **CSV**. Jangan mengubah baris judul di baris pertama.
 
-Bisa dikoreksi **selama belum ada pembayaran** untuk saldo itu.
+1. **Produk**: buka menu **Produk**, tekan **Import CSV**, lalu pilih file produk Anda.
+2. Layar menampilkan **pratinjau**. Periksa isinya. Kalau ada baris yang salah, layar menyebutkan nomor barisnya. Perbaiki file lalu pilih lagi.
+3. Kalau sudah benar, tekan **Simpan** (misalnya **Simpan 3 produk**).
+4. **Pelanggan** (beserta bon awal): buka menu **Pelanggan**, tekan **Import CSV**. Langkahnya sama.
+5. **Supplier** (beserta hutang awal): buka menu **Supplier**, tekan **Import CSV**. Langkahnya sama.
 
-1. Buka **Pelanggan** (atau **Supplier**), klik namanya.
-2. Pada tabel faktur, cari baris bertanda saldo awal, tekan **Koreksi saldo awal**.
+![Pratinjau sebelum data produk disimpan.](panduan/gambar/p05-impor-produk.png)
+
+![Pratinjau data pelanggan beserta bon awal.](panduan/gambar/p06-impor-pelanggan.png)
+
+> **Penting:** Kalau ada satu baris yang salah, tidak ada satu pun yang tersimpan. Jadi aman dicoba berulang kali.
+
+> **Tips:** Bon awal dan hutang awal hanya mencatat utang yang sudah ada sebelum memakai KasirKu. Keduanya tidak masuk ke laporan penjualan dan tidak mengubah uang di kas. Stok awal produk tercatat sebagai "Stok awal".
+
+### A5. Salah ketik saldo awal? Koreksi
+
+Bon awal atau hutang awal yang salah ketik bisa dikoreksi, **selama belum ada pembayaran** untuk saldo itu.
+
+1. Buka **Pelanggan** (atau **Supplier**), lalu klik namanya.
+2. Pada tabel faktur, cari baris yang bertanda **Saldo awal**, lalu tekan **Koreksi**.
 3. Pilih **Ubah nominal / jatuh tempo** atau **Batalkan saldo awal ini**.
-4. Isi nominal dan jatuh tempo baru (kalau mengubah).
-5. Isi **Alasan koreksi** (wajib) dan **PIN Pemilik** (wajib), lalu simpan.
+4. Kalau mengubah, isi **Nominal baru** dan **Jatuh tempo baru**.
+5. Isi **Alasan koreksi** (wajib) dan **PIN Pemilik** (wajib), lalu tekan **Simpan koreksi**.
 
-Kalau sudah ada pembayaran, tombol tidak ada dan sistem menolak. Kalau begitu, catat selisihnya sebagai transaksi biasa. Koreksi tercatat di Audit Log (angka sebelum dan sesudah).
+![Daftar faktur pelanggan. Saldo awal punya tombol Koreksi.](panduan/gambar/p07-detail-saldo-awal.png)
 
-![Koreksi saldo awal](screenshots/44-koreksi-saldo-awal.png)
+![Mengoreksi saldo awal: alasan dan PIN wajib diisi.](panduan/gambar/p08-koreksi-saldo-awal.png)
 
----
+> **Penting:** Kalau saldo itu sudah pernah dibayar, KasirKu menolak koreksi dan tombolnya tidak ada. Catat selisihnya sebagai transaksi biasa. Setiap koreksi tercatat di Audit Log lengkap dengan angka sebelum dan sesudahnya.
 
-# B. Kegiatan rutin
+## B. Pekerjaan rutin
 
-## B1. Beli barang dari supplier
+### B1. Beli barang dari supplier
 
-1. Buka **Pembelian** > **Catat Pembelian**.
-2. Pilih supplier, cari dan tambahkan barang, isi jumlah dan harga beli.
-3. Pilih bayar tunai atau **tempo** (hutang).
+1. Buka menu **Pembelian**, lalu tekan **Catat Pembelian**.
+2. Pilih **Supplier**. Pada **Pembayaran** pilih **Lunas sekarang** kalau langsung dibayar, atau **Tempo (hutang ke supplier)** kalau belum dibayar. Untuk tempo, isi **Jatuh tempo**.
+3. Cari barang yang dibeli, pilih satuan (misalnya **dus**), lalu isi jumlah dan harga beli. Tekan **Tambah baris** untuk barang berikutnya.
 4. Tekan **Simpan Pembelian**. Stok bertambah otomatis.
 
-![Catat pembelian](screenshots/20-pembelian-form.png)
+![Mencatat pembelian dari supplier secara tempo.](panduan/gambar/p09-pembelian.png)
 
-## B2. Menerima bayar bon pelanggan
+### B2. Menerima pembayaran bon pelanggan
 
-1. Buka **Pelanggan**, klik nama pelanggan.
-2. Isi **Bayar bon (Rp)** dan pilih cara bayar.
-3. Tekan **Catat Pembayaran**. Sistem melunasi bon yang paling lama dulu.
+1. Buka menu **Pelanggan**, lalu klik nama pelanggan.
+2. Isi **Bayar bon (Rp)** dan pilih **Metode**. Untuk membayar seluruh bon, tekan **Lunasi semua**.
+3. Tekan **Catat Pembayaran**.
+4. Layar menunjukkan faktur mana yang terlunasi. Bon yang paling lama dilunasi lebih dulu.
 
-![Bayar bon](screenshots/24-pelanggan-bayar-alokasi.png)
+![Mengisi jumlah pembayaran bon.](panduan/gambar/p10-bayar-bon.png)
 
-## B3. Membayar hutang ke supplier
+![Hasil pembayaran: faktur yang terlunasi dan sisa bon.](panduan/gambar/p11-bayar-bon-hasil.png)
 
-1. Buka **Supplier**, klik nama supplier.
-2. Isi **Bayar hutang (Rp)** dan pilih cara bayar.
-3. Tekan **Catat Pembayaran**. Hutang yang paling dekat jatuh tempo dilunasi dulu.
+### B3. Membayar hutang ke supplier
 
-## B4. Opname (hitung stok)
+1. Buka menu **Supplier**, lalu klik nama supplier.
+2. Isi **Bayar hutang (Rp)** dan pilih **Metode**.
+3. Tekan **Catat Pembayaran**. Hutang yang paling dekat jatuh temponya dilunasi lebih dulu.
 
-1. Buka **Stok** > tab **Stok Opname** > **Sesi Opname Baru**.
-2. Hitung barang di rak, isi jumlah hitungannya.
-3. Periksa selisih, lalu selesaikan. Stok disesuaikan dan tercatat.
+![Membayar hutang ke supplier.](panduan/gambar/p12-bayar-hutang.png)
 
-![Opname](screenshots/19-stok-opname.png)
+### B4. Menghitung stok (opname)
 
-## B5. Cek laporan dan shift
+1. Buka menu **Stok**, pilih tab **Stok Opname**, lalu tekan **Sesi Opname Baru**.
+2. Tekan **Mulai Opname**. Cari barang, lalu isi jumlah yang Anda hitung di kolom **Fisik**.
+3. Tekan **Simpan Draft** kalau ingin melanjutkan nanti.
+4. Kalau semua sudah dihitung, tekan **Finalisasi**, lalu **Ya, Finalisasi**. Stok disesuaikan dan tercatat.
 
-1. **Dashboard**: ringkasan hari ini.
-2. **Laporan**: penjualan, laba, dan stok. Pilih tanggalnya.
-3. **Shift Kasir**: lihat tiap shift, uang di laci, dan selisihnya. Selisih besar? Tanyakan ke kasir.
+![Opname: isi jumlah hitungan di kolom Fisik.](panduan/gambar/p13-opname.png)
 
-![Dashboard](screenshots/30-dasbor.png)
+> **Tips:** Penjualan yang terjadi saat Anda menghitung tidak hilang. Stok akhir dihitung dari stok sekarang ditambah selisih hitungan Anda.
 
-![Laporan penjualan](screenshots/31-laporan-penjualan.png)
+### B5. Melihat laporan dan shift
 
-![Shift](screenshots/34-shift-semua.png)
+1. **Dashboard**: ringkasan hari ini, yaitu penjualan, laba, stok menipis, piutang, dan hutang.
+2. **Laporan**: pilih tab yang dibutuhkan (**Penjualan**, **Laba Kotor**, **Produk Terlaris**, **Per Kasir**, **Stok & Nilai**, **Hutang-Piutang**, **Arus Kas**), lalu atur tanggalnya. **Export CSV** menyalin laporan ke Excel.
+3. **Shift Kasir**: lihat tiap shift kasir, uang yang dihitung kasir, dan selisihnya dengan hitungan sistem. Selisih besar? Tanyakan ke kasir yang bertugas.
 
-## B6. Membatalkan (void) transaksi
+![Dashboard.](panduan/gambar/p01-dasbor.png)
 
-1. Buka **Riwayat Transaksi**, klik transaksinya.
-2. Tekan **Batalkan Transaksi**, isi **alasan**, dan **PIN Pemilik**.
-3. Kalau uangnya sudah dikembalikan dan shift asalnya sudah ditutup, pilih **sumber uang** yang dipakai.
-4. Simpan. Stok kembali dan kas menyesuaikan otomatis.
+![Laporan penjualan per hari.](panduan/gambar/p14-laporan.png)
 
-![Batalkan](screenshots/42-void-sumber-uang.png)
+![Daftar shift semua kasir, lengkap dengan selisih laci.](panduan/gambar/p15-shift.png)
 
----
+### B6. Membatalkan transaksi atau menerima retur
 
-# C. Keamanan dan cadangan data
+1. Buka **Riwayat Transaksi**, lalu klik transaksi yang dimaksud.
+2. Untuk **membatalkan seluruh transaksi**, tekan **Batalkan Transaksi**, isi **Alasan pembatalan**, lalu tekan **Batalkan Transaksi** sekali lagi. Stok kembali dan kas menyesuaikan sendiri.
+3. Untuk **retur sebagian barang**, tekan tombol **Retur** pada barang yang dikembalikan, isi jumlahnya, lalu tekan **Simpan Retur**.
+4. Kalau shift transaksi itu sudah ditutup dan uang harus dikembalikan, pilih **sumber uang** yang dipakai.
 
-## C1. Ganti PIN
+![Membatalkan transaksi: alasan wajib diisi.](panduan/gambar/p16-batalkan.png)
 
-1. Buka **Pengaturan** > **PIN Pemilik**.
-2. Isi password Anda sekarang dan PIN baru 6 angka.
-3. Simpan. Ganti PIN kalau ada yang mungkin mengetahuinya.
+> **Tips:** Sebagai Pemilik, Anda tidak perlu mengetik PIN. PIN hanya diminta dari kasir.
 
-## C2. Jaga akun
+## C. Keamanan dan cadangan data
 
-- **Jangan berbagi akun.** Satu orang satu akun, supaya jelas siapa melakukan apa.
-- Jangan menulis password atau PIN di tempat yang terlihat.
-- Karyawan berhenti? Langsung **nonaktifkan** akunnya di menu **Pengguna**.
-- Lupa password kasir? Tekan **Reset password** pada namanya.
-- Pakai komputer toko saja. Selalu **Logout** setelah selesai.
+### C1. Mengganti PIN
 
-## C3. Cadangan (backup) mingguan
+1. Buka **Pengaturan**, lalu turun ke bagian **PIN Pemilik**.
+2. Isi **Password Anda saat ini** dan **PIN baru (6 angka)**.
+3. Tekan **Ubah PIN**.
 
-Cadangan = salinan semua data. Kalau komputer atau hosting bermasalah, data tetap aman.
+![Mengganti PIN Pemilik.](panduan/gambar/p17-ganti-pin.png)
 
-1. Setiap **hari Senin** (atau hari yang Anda tentukan), buka **Pengaturan** > **Cadangan Database**.
-2. Tekan **Buat & Unduh Cadangan Sekarang**.
-3. File tersimpan di komputer. **Salin file itu ke flashdisk atau Google Drive.**
-4. Simpan minimal 4 cadangan terakhir. Hapus yang lebih lama.
+> **Penting:** Ganti PIN kalau ada kemungkinan orang lain mengetahuinya, dan setiap ada kasir yang berhenti bekerja.
 
-Jangan hanya menyimpannya di satu komputer.
+### C2. Menjaga akun tetap aman
 
-![Cadangan](screenshots/43-cadangan.png)
+1. **Jangan berbagi akun.** Satu orang satu akun.
+2. Jangan menulis password atau PIN di tempat yang terlihat.
+3. Karyawan berhenti? Segera **Nonaktifkan** akunnya di menu **Pengguna**.
+4. Selalu keluar dari KasirKu (ikon panah keluar di pojok kanan atas) kalau meninggalkan komputer.
 
----
+### C3. Cadangan data mingguan
+
+Cadangan adalah salinan seluruh data toko. Kalau komputer atau hosting bermasalah, data tetap aman.
+
+1. Setiap hari yang Anda tentukan (misalnya hari Senin), buka **Pengaturan**, lalu turun ke **Cadangan Database**.
+2. Tekan **Buat & Unduh Cadangan Sekarang**. Sebuah file akan terunduh ke komputer.
+3. **Salin file itu ke flashdisk atau Google Drive.**
+4. Simpan paling sedikit empat cadangan terakhir. Cadangan yang lebih lama boleh dihapus dari flashdisk.
+
+![Membuat dan mengunduh cadangan data.](panduan/gambar/p18-cadangan.png)
+
+> **Penting:** Jangan hanya menyimpan cadangan di komputer toko. Kalau komputernya rusak atau hilang, cadangannya ikut hilang.
 
 ## Kalau ada masalah
 
-Catat apa yang terjadi, foto layarnya, lalu hubungi pengembang. Jangan mengubah data langsung di database hosting.
+Catat apa yang terjadi, foto layarnya, lalu hubungi pengembang. Jangan mengubah data langsung di hosting.

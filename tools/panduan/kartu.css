@@ -1,0 +1,22 @@
+@page { size: A4; margin: 0; }
+:root { --navy: oklch(0.36 0.142 265); --navy-dark: oklch(0.27 0.1 265); --green: oklch(0.6 0.17 149); --amber: oklch(0.69 0.16 65); --amber-soft: oklch(0.973 0.033 75); --ink: oklch(0.25 0.025 260); --line: oklch(0.88 0.01 260); --navy-soft: oklch(0.953 0.018 264); }
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; width: 210mm; height: 296mm; font-family: "Inter Variable", "Inter", system-ui, sans-serif; color: var(--ink); overflow: hidden; }
+.top { background: linear-gradient(160deg, var(--navy-dark), var(--navy)); color: white; padding: 8mm 11mm 7mm; display: flex; justify-content: space-between; align-items: flex-end; }
+.top h1 { margin: 0; font-size: 27pt; line-height: 1.05; font-weight: 800; letter-spacing: -0.02em; }
+.top .app { font-size: 10pt; font-weight: 700; letter-spacing: 0.3em; text-transform: uppercase; opacity: 0.75; margin-bottom: 2mm; }
+.top .toko { text-align: right; font-size: 14pt; font-weight: 700; }
+.top .toko small { display: block; font-size: 9pt; font-weight: 500; opacity: 0.8; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5mm; padding: 7mm 9mm 0; }
+.kotak { border: 0.5mm solid var(--line); border-radius: 3mm; padding: 3.2mm 4mm 2.6mm; background: white; }
+.kotak h2 { margin: 0 0 2mm; font-size: 17pt; line-height: 1.15; color: var(--navy); font-weight: 800; display: flex; align-items: center; gap: 2.4mm; }
+.kotak h2 .no { flex: none; width: 8mm; height: 8mm; line-height: 8mm; text-align: center; border-radius: 50%; background: var(--green); color: white; font-size: 14pt; }
+.kotak.masalah { background: var(--amber-soft); border-color: var(--amber); }
+.kotak.masalah h2 .no { background: var(--amber); }
+.kotak ol { margin: 0; padding: 0 0 0 5.2mm; font-size: 13.8pt; line-height: 1.34; }
+.kotak li { margin-bottom: 1.4mm; }
+.kotak strong { color: var(--navy); }
+.kotak code { font-family: inherit; font-weight: 700; background: var(--navy-soft); padding: 0 1mm; border-radius: 1mm; }
+.kaki { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; font-size: 10.5pt; color: oklch(0.45 0.02 260); padding: 0 10mm 6mm; }
+.kaki b { color: var(--navy); }

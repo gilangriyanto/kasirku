@@ -53,3 +53,4 @@ playwright-report/
 # Paket deploy dan folder data lokal
 dist-paket/
 kasirku_data/
+dist-panduan

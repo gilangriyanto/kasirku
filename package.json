@@ -14,7 +14,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "package": "node tools/package.mjs"
+    "package": "node tools/package.mjs",
+    "panduan:pdf": "node tools/panduan/build.mjs",
+    "panduan:foto": "playwright test -c playwright.panduan.config.ts",
+    "panduan:periksa": "node tools/panduan/periksa.mjs"
   },
   "overrides": {
     "rolldown": "1.2.1",
