@@ -139,6 +139,7 @@ Definisi angka laporan ada di `docs/DECISIONS.md` ("Laporan"). Ukur kecepatan pa
 | Endpoint | Keterangan |
 |---|---|
 | `POST sales/quote` | hitung ulang keranjang di server (sama dengan checkout, tidak menyimpan; tanpa Idempotency-Key). Respons memuat total/diskon/PPN/pembulatan/baris + `warnings` + `needs_pin` |
+| `GET shifts` (`from,to,user_id,status`), `GET shifts/{id}` | Pemilik: semua shift dengan hasil hitung, selisih, ringkasan; detail memuat per metode, kas masuk/keluar, daftar transaksi |
 | `GET shifts/summary` | transaksi kasir di shift berjalan (tanpa uang yang diharapkan) |
 | `GET system/status` (tanpa login) | `{ok, code, message}`; `code` = `db_outdated` / `maintenance` |
 | `GET system/plan` (Pemilik) | migrasi yang akan dijalankan, cadangan terakhir |

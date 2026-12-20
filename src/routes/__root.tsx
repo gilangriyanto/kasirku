@@ -11,10 +11,8 @@ import {
 import type { ReactNode } from "react";
 
 import appCss from "../styles.css?url";
-import { DemoProvider } from "@/features/store";
 import { CartProvider } from "@/features/kasir/cart-store";
 import { SessionProvider } from "@/lib/session";
-import { demoPagesEnabled } from "@/lib/access";
 import { Shell } from "@/features/shell";
 import { Toaster } from "@/components/ui/sonner";
 import { searchSchema } from "@/features/ui";
@@ -140,9 +138,8 @@ function RootComponent() {
   );
 }
 
-/** Halaman demo lama (data di localStorage) hanya hidup bila VITE_DEMO_PAGES=1; di produksi tidak dipakai. */
 function App() {
-  const body = (
+  return (
     <>
       <Shell>
         <Outlet />
@@ -150,5 +147,4 @@ function App() {
       <Toaster position="top-right" richColors />
     </>
   );
-  return demoPagesEnabled() ? <DemoProvider>{body}</DemoProvider> : body;
 }

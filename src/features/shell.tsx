@@ -27,7 +27,7 @@ import {
   DatabaseBackup,
   Construction,
 } from "lucide-react";
-import { canOpen, homeFor, isConnected } from "@/lib/access";
+import { canOpen, homeFor } from "@/lib/access";
 import { api } from "@/lib/api";
 import { ROLE_LABEL, qtyText } from "@/lib/format";
 import { rememberReturnPath, useSession } from "@/lib/session";
@@ -53,23 +53,6 @@ export const menu = [
   { label: "Audit Log", path: "/audit", icon: ScrollText, group: "PENGATURAN" },
   { label: "Pembaruan Database", path: "/pembaruan", icon: DatabaseBackup, group: "PENGATURAN" },
 ] as const;
-
-/** Halaman yang belum disambungkan ke server (Langkah 3B dst.): tidak menampilkan data contoh yang menyesatkan. */
-function NotConnected({ title }: { title: string }) {
-  return (
-    <>
-      <Heading title={title} description="Halaman ini sedang disambungkan ke server." />
-      <div className="panel" style={{ padding: 24, maxWidth: 560 }}>
-        <p>
-          <Construction size={18} style={{ verticalAlign: "middle" }} /> Halaman{" "}
-          <strong>{title}</strong> belum tersambung ke data toko yang sebenarnya, jadi sengaja belum
-          ditampilkan agar tidak menyesatkan. Untuk saat ini gunakan menu{" "}
-          <Link to="/kasir">Kasir</Link>.
-        </p>
-      </div>
-    </>
-  );
-}
 
 export function Shell({ children }: { children: ReactNode }) {
   const { status, user, settings, storeName, logout } = useSession();
@@ -238,9 +221,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </button>
           </div>
         </header>
-        <main className="main-content">
-          {isConnected(pathname) ? children : <NotConnected title={current?.label ?? "Halaman"} />}
-        </main>
+        <main className="main-content">{children}</main>
         <footer className="app-footer">
           <span>© {new Date().getFullYear()} KasirKu. Kelola toko, lebih mudah.</span>
           <button

@@ -2,6 +2,29 @@
 
 > Baca file ini dulu di awal setiap sesi.
 
+## Langkah 3C - Dashboard, Laporan, Shift, Pengguna, Pengaturan, Audit log, bersih-bersih demo (menunggu konfirmasi untuk Langkah 4)
+
+Commit lokal per bagian: koreksi 3B (`155c8b4`), Dashboard+Laporan, Shift, Pengguna+Pengaturan (`3a85e80`), Audit log (`664333a`), pembersihan demo + tes Tahan transaksi + dokumen (commit terakhir). Semua halaman menu kini tersambung ke API.
+
+- **Dashboard** (`dasbor.tsx`): semua angka dari `GET dashboard`, hari ini WIB, void dilaporkan terpisah, top 5 berlabel periode dari server, peringatan HPP belum diketahui.
+- **Laporan** (`laporan.tsx`): 7 tab, filter, ekspor CSV, penanda HPP belum diketahui, tabel void terpisah.
+- **Shift** (`shift-semua.tsx`, backend baru `GET shifts`, `GET shifts/{id}`): Pemilik melihat semua shift, hasil blind count, selisih, transaksi per shift; kasir hanya ringkasan.
+- **Pengguna**, **Pengaturan** (semua kunci di DECISIONS, logo, ubah PIN, tautan Pembaruan Database), **Audit log** (filter pengguna/aksi/entitas/tanggal, nilai sebelum/sesudah; route `/audit` baru, hanya Pemilik).
+- **Pembersihan demo**: dihapus `src/lib/demo.ts`, `src/lib/operations.ts`, halaman demo (`dashboard, finance, people, pos-demo, products, purchases, reports, settings, stock, store`), `Export`/`DataTable` demo di `ui.tsx`, tes unit demo, `VITE_DEMO_PAGES`, `CONNECTED_PAGES`/`isConnected`, halaman "belum tersambung". Bukti grep: satu-satunya `localStorage` yang tersisa ada di `src/features/kasir/cart-store.tsx` (keranjang kasir per pengguna); `sessionStorage` hanya untuk URL kembali setelah login. Tidak ada data bisnis (produk, transaksi, pelanggan, kas) yang ditulis/dibaca dari penyimpanan browser. Seed "sembako" tidak ada lagi di kode (hanya disebut di dokumen lama).
+- **Tes baru**: e2e `dasbor, laporan, shift, pengguna, pengaturan, audit, tahan` (+ `diskon-grup`), tes backend "Diskon grup quote" dan "Shift (Pemilik)".
+
+### Pengamatan (bukan perubahan aturan)
+- Kembalian tunai dari penjualan yang di-void dicatat di shift milik pemvoid (mis. Pemilik), sehingga "uang diharapkan" laci kasir tetap memuat penjualan tersebut. Perlu keputusan pemilik bila ingin dihitung di shift asal.
+
+### Untuk Langkah 4 (sengaja TIDAK disentuh di 3C)
+- Build masih konfigurasi SSR/worker Cloudflare bawaan Lovable (`vite.config.ts`, `wrangler`, `lovable-error-reporting.ts`, dsb.). Harus diganti menjadi SPA statis untuk `public_html`.
+- `lovable-error-reporting.ts` / `error-capture.ts` perlu ditinjau (jangan mengirim data keluar).
+
+### Yang belum terbukti (3C)
+- Semua tes memakai MariaDB 10.11 + PHP 8.6 (backend juga PHP 8.1.31); belum MySQL 5.7 dan hosting sungguhan.
+- Cetak ke printer termal fisik, buka CSV di Excel, backup/restore sungguhan: manual (lihat `UJI-TOKO.md`).
+- Commit `3eef679` pernah ter-push dengan 3 error lint (diperbaiki di `1e8bfe1`); sejak itu aturan pemeriksaan sebelum push ada di AGENTS.md.
+
 ## Langkah 3B - halaman operasional tersambung API (menunggu konfirmasi untuk Langkah 3C)
 
 Commit per halaman: Riwayat `3eef679` (endpoint baca `3b48eef`), Produk `1e8bfe1`, koreksi kotak centang + aturan pemeriksaan `bf37486`, lalu Stok, Pembelian, Pelanggan/Supplier, Kas. Semua memakai komponen bersama `src/features/ops/kit.tsx` (`useWrite` dengan Idempotency-Key per aksi, `ServerTable`, `FormError`, `DownloadButton`).

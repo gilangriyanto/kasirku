@@ -117,3 +117,7 @@ Diukur dengan `backend/tests/perf.php`: 50.000 faktur setahun (~150.000 item, 4.
 - **Retur pembelian**: jumlah dalam satuan beli bila item dibeli dalam dus/roll; server mengonversi. Uang kembali hanya dicatat ke kas bila faktur dibayar tunai dan hutang sudah lunas (aturan lama, tidak diubah).
 - **Pembayaran bon/hutang**: jumlah melebihi saldo ditolak di UI dan server; kasir boleh membayar bon, hanya Pemilik membayar hutang supplier dan mengatur batas bon/grup harga.
 - **Tanggal jatuh tempo kosong** ditampilkan "-" (tidak pernah "Invalid Date"). Status per faktur selalu dari server.
+
+## Langkah 3C
+- Semua pengaturan di atas dapat diubah Pemilik dari halaman Pengaturan (nilai awal tidak berubah). Kunci yang diatur di layar: store_name, address, phone, footer, logo, show_logo, paper, tax_enabled, tax_rate, rounding, cashier_return, cashier_void, cashier_max_discount_pct, cashier_add_customer, cashier_see_all_history, require_shift, require_transfer_ref, bon_due_days, bon_overdue_policy, held_expire_days, group_discount_{umum,teknisi,kontraktor}. Tidak ada aturan bisnis baru yang ditetapkan di 3C.
+- Logo: PNG/JPEG/WebP/GIF maksimal 200 KB (SVG ditolak karena bisa memuat skrip); ditolak juga di layar sebelum dikirim.

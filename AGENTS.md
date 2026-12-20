@@ -14,7 +14,7 @@ Sistem kasir web untuk toko listrik (klien nyata, bukan demo). Proyek ini **tida
 - `backend/api/src` — semua logika bisnis di sisi server (satu kelas per file, namespace `Kasirku`).
 - `backend/database/schema.sql` — snapshot skema penuh; **setiap perubahan skema = migrasi baru `backend/database/migrations/NNN_*.sql` DAN `schema.sql` diperbarui** (lihat `docs/MIGRASI.md`; ada tes yang membandingkan keduanya).
 - `backend/tests/run.php` — tes aturan bisnis (MySQL khusus tes).
-- `src/` — frontend React/TanStack. **Status: masih prototipe demo** (data di localStorage lewat `src/lib/demo.ts` dan `src/lib/operations.ts`). Sedang dimigrasikan agar memanggil API; logika di dua file itu dianggap legacy dan tidak boleh dipakai di produksi.
+- `src/` — frontend React/TanStack. Semua halaman memanggil API (`src/lib/api.ts`). Kode demo lama (`demo.ts`, `operations.ts`, data localStorage) sudah dihapus di Langkah 3C; localStorage hanya untuk keranjang kasir. Build masih memakai konfigurasi SSR/Cloudflare bawaan Lovable sampai Langkah 4 (SPA statis).
 
 ## Aturan backend (wajib)
 
@@ -45,7 +45,7 @@ Sistem kasir web untuk toko listrik (klien nyata, bukan demo). Proyek ini **tida
 - **Kompatibilitas:** backend wajib jalan di PHP 8.1 dan MySQL 5.7 / MariaDB 10.3, walaupun laptop pengembangan memakai versi lebih baru. Jangan memakai fitur PHP 8.2+ atau fitur SQL yang tidak ada di versi itu.
 - **Jangan menetapkan aturan bisnis atas inisiatif sendiri.** Aturan bisnis yang belum diputuskan pemilik proyek dibuat sebagai PENGATURAN yang bisa diubah Pemilik (nilai awal aman) dan dicatat di `docs/DECISIONS.md`. Kalau tidak bisa dijadikan pengaturan, catat sebagai USULAN dan tanyakan dulu.
 - **Setiap aturan bisnis dan bug yang diperbaiki harus punya tes.**
-- **Jangan menghapus fitur demo.** Status tiap fitur dicatat di `docs/PARITY.md`.
+- **Jangan menghapus fitur tanpa status.** Paritas fitur demo lama dicatat di `docs/PARITY.md` (semua sudah tersambung ke API dan dites).
 - **Satu langkah = satu commit Git.** Progres, sisa pekerjaan, dan hal yang menunggu keputusan dicatat di `docs/PROGRESS.md`. Di awal sesi, baca file itu dulu.
 - **Kebenaran data di atas fitur:** stok, kas, hutang/piutang, dan nomor faktur harus benar walaupun dua kasir bertransaksi bersamaan (transaksi DB + row lock) dan walaupun tombol bayar ditekan dua kali atau internet putus (idempotency key per transaksi).
 - **Keamanan shared hosting:** kredensial dan konfigurasi tidak bisa diakses dari web, folder backend selain endpoint diblokir lewat `.htaccess`, HTTPS dipaksa, error PHP hanya ke log.

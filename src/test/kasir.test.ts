@@ -11,7 +11,7 @@ import {
   updateLine,
   validDiscountValue,
 } from "@/features/kasir/cart";
-import { canOpen, homeFor, isConnected } from "@/lib/access";
+import { canOpen, homeFor } from "@/lib/access";
 import type { Product } from "@/lib/types";
 
 const prod = (over: Partial<Product> = {}): Product =>
@@ -112,10 +112,10 @@ describe("penjaga rute per role", () => {
   it("pemilik boleh semua", () => {
     for (const p of ["/pembaruan", "/pengguna", "/kasir"]) expect(canOpen("owner", p)).toBe(true);
   });
-  it("beranda dan halaman tersambung", () => {
+  it("beranda dan halaman khusus Pemilik", () => {
     expect(homeFor("cashier")).toBe("/kasir");
-    expect(isConnected("/kasir")).toBe(true);
-    expect(isConnected("/produk")).toBe(true);
-    expect(isConnected("/dashboard")).toBe(false);
+    expect(canOpen("cashier", "/audit")).toBe(false);
+    expect(canOpen("cashier", "/pengaturan")).toBe(false);
+    expect(canOpen("owner", "/audit")).toBe(true);
   });
 });

@@ -78,8 +78,6 @@ Catatan:
 
 - Memakai Apache XAMPP, bukan `npm run dev:api`? Letakkan folder `backend` agar terbuka di `/kasirku/backend/api/...`, lalu
   `$env:KASIRKU_API_TARGET = "http://localhost/kasirku/backend"` sebelum `npm run dev`.
-- Halaman yang belum tersambung ke API menampilkan "belum tersambung". Untuk melihat tampilan demo lama:
-  `$env:VITE_DEMO_PAGES = "1"; npm run dev` (data demo hanya di browser, bukan untuk produksi).
 - Migrasi database setelah `git pull`: `php backend\tools\migrate.php` (lihat `docs/MIGRASI.md`).
 - Font Inter sudah menyatu di aplikasi (tidak memuat dari internet).
 

@@ -31,3 +31,19 @@ Yang bisa diotomatiskan akan dijadikan tes (backend: `backend/tests/run.php`). K
 | 25 | Ekspor laporan dibuka di Excel Indonesia: kolom rapi, angka bisa dijumlah, nama barang berkoma/kutip tidak merusak kolom. | sebagian (format dites otomatis: BOM, `;`, angka polos; **buka sungguhan di Excel = manual**) |
 | 26 | Laporan setahun 50.000 transaksi tetap cepat. | **diukur** (`backend/tests/perf.php`; semua laporan < 1,5 detik di laptop pengembangan; belum diukur di hosting sungguhan) |
 | 27 | Pemilik menelusuri audit log: siapa memberi diskon/void/retur, filter pengguna, aksi, tanggal. | **otomatis** (run.php: "Audit log") |
+
+| 28 | Pemilik melihat semua shift: hasil hitung kasir (blind count), selisih, transaksi per shift; kasir hanya ringkasan tanpa total tunai yang diharapkan. | **otomatis** (run.php: "Shift (Pemilik)"; e2e `shift.e2e.ts`) |
+| 29 | Tahan transaksi lalu lanjutkan lewat layar Kasir; stok tidak berkurang saat ditahan; F2/F9 berfungsi. | **otomatis** (e2e `tahan.e2e.ts`) |
+| 30 | Pemilik mengubah pengaturan (profil, PPN, diskon grup, izin kasir) dan PIN: tersimpan, tercatat di audit log; kasir tidak bisa lewat API. | **otomatis** (e2e `pengaturan.e2e.ts`) |
+| 31 | Pemilik membuat kasir, mereset password, menonaktifkan: login ditolak setelahnya; Pemilik terakhir tidak bisa diturunkan dari layar. | **otomatis** (e2e `pengguna.e2e.ts`) |
+| 32 | Audit log di layar: filter pengguna/aksi/entitas/tanggal dan nilai sebelum/sesudah. | **otomatis** (e2e `audit.e2e.ts`) |
+| 33 | Dashboard dan Laporan di layar cocok dengan data server (hari ini WIB, void terpisah, HPP belum diketahui ditandai). | **otomatis** (e2e `dasbor.e2e.ts`, `laporan.e2e.ts`) |
+
+## Yang masih manual atau belum (jujur)
+
+- **14 Backup/restore**: belum, manual (butuh mysqldump di hosting; dicoba saat deploy, Langkah 4).
+- **25 Buka CSV di Excel**: manual (format sudah dites otomatis).
+- **13 Cetak ke printer termal fisik**: manual (tampilan 58/80 mm sudah dicek di layar).
+- **11 Penguncian transaksi setelah tutup shift**: sebagian (selisih dites; penguncian belum).
+- **2, 3, 15**: sebagian (lihat kolom status).
+- Semua tes memakai MariaDB 10.11 + PHP 8.6/8.1 di laptop; MySQL 5.7 dan hosting sungguhan belum dicoba.
