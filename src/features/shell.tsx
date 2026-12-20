@@ -1,5 +1,6 @@
 import { Link, useRouterState, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -20,13 +21,19 @@ import {
   Bell,
   LogOut,
   Menu,
-  ShieldCheck,
   CircleHelp,
   ArrowUpRight,
+  DatabaseBackup,
+  Construction,
 } from "lucide-react";
-import { useDemo } from "./store";
-import { allowed } from "@/lib/demo";
-import { Button, Modal } from "./ui";
+import { canOpen, homeFor, isConnected } from "@/lib/access";
+import { api } from "@/lib/api";
+import { ROLE_LABEL, qtyText } from "@/lib/format";
+import { rememberReturnPath, useSession } from "@/lib/session";
+import type { Page, Product } from "@/lib/types";
+import { AccountDialog, ForcePasswordChange } from "./auth";
+import { StatusBanners } from "./system";
+import { Button, Heading, Modal } from "./ui";
 import { toast } from "sonner";
 export const menu = [
   { label: "Dashboard", path: "/", icon: LayoutDashboard, group: "UTAMA" },
@@ -42,25 +49,65 @@ export const menu = [
   { label: "Laporan", path: "/laporan", icon: ChartNoAxesCombined, group: "KEUANGAN" },
   { label: "Pengguna", path: "/pengguna", icon: UserRoundCog, group: "PENGATURAN" },
   { label: "Pengaturan", path: "/pengaturan", icon: Settings2, group: "PENGATURAN" },
+  { label: "Pembaruan Database", path: "/pembaruan", icon: DatabaseBackup, group: "PENGATURAN" },
 ] as const;
+
+/** Halaman yang belum disambungkan ke server (Langkah 3B dst.): tidak menampilkan data contoh yang menyesatkan. */
+function NotConnected({ title }: { title: string }) {
+  return (
+    <>
+      <Heading title={title} description="Halaman ini sedang disambungkan ke server." />
+      <div className="panel" style={{ padding: 24, maxWidth: 560 }}>
+        <p>
+          <Construction size={18} style={{ verticalAlign: "middle" }} /> Halaman{" "}
+          <strong>{title}</strong> belum tersambung ke data toko yang sebenarnya, jadi sengaja belum
+          ditampilkan agar tidak menyesatkan. Untuk saat ini gunakan menu{" "}
+          <Link to="/kasir">Kasir</Link>.
+        </p>
+      </div>
+    </>
+  );
+}
+
 export function Shell({ children }: { children: ReactNode }) {
-  const { data, setData, ready } = useDemo();
+  const { status, user, settings, storeName, logout } = useSession();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [notice, setNotice] = useState(false);
-  const user = data.users.find((u) => u.id === data.session && u.active);
+  const [account, setAccount] = useState(false);
+  const low = useQuery({
+    queryKey: ["low-stock"],
+    queryFn: () => api.get<Page<Product>>("products", { low_stock: 1, per_page: 5 }),
+    enabled: status === "authed" && !!user && !user.must_change_password,
+    staleTime: 60_000,
+    retry: false,
+  });
+
   useEffect(() => {
-    if (!ready) return;
-    if (!user && pathname != "/login") navigate({ to: "/login" });
-    else if (user && !allowed(user.role, pathname)) navigate({ to: "/kasir" });
-  }, [ready, user, pathname, navigate]);
+    if (status === "anon" && pathname !== "/login") {
+      rememberReturnPath(pathname); // setelah login kembali ke halaman ini; keranjang tersimpan di perangkat
+      navigate({ to: "/login" });
+    } else if (
+      status === "authed" &&
+      user &&
+      !user.must_change_password &&
+      !canOpen(user.role, pathname)
+    ) {
+      toast.error("Anda tidak memiliki akses ke halaman itu.");
+      navigate({ to: homeFor(user.role) });
+    }
+  }, [status, user, pathname, navigate]);
+
   if (pathname === "/login") return <>{children}</>;
-  if (!ready || !user || !allowed(user.role, pathname))
+  if (status === "loading" || status === "anon" || !user)
     return <div className="loading">Menyiapkan KasirKu…</div>;
-  const visible = menu.filter((m) => allowed(user.role, m.path));
-  const low = data.products.filter((p) => p.stock <= p.low);
+  if (user.must_change_password) return <ForcePasswordChange />;
+  if (!canOpen(user.role, pathname)) return <div className="loading">Menyiapkan KasirKu…</div>;
+  const visible = menu.filter((m) => canOpen(user.role, m.path));
+  const current = menu.find((m) => m.path === pathname);
+  const lowCount = low.data?.total ?? 0;
   return (
     <div
       className={
@@ -80,17 +127,17 @@ export function Shell({ children }: { children: ReactNode }) {
         <button
           className="store-card"
           onClick={() =>
-            user.role === "Pemilik"
+            user.role === "owner"
               ? navigate({ to: "/pengaturan" })
-              : toast.info(data.settings.address)
+              : toast.info(settings.address || storeName)
           }
         >
           <div className="store-avatar">
             <Store size={19} />
           </div>
           <div>
-            <strong>{data.settings.name}</strong>
-            <small>Cilacap, Jawa Tengah</small>
+            <strong>{storeName}</strong>
+            <small>{settings.phone || settings.address?.split(",")[0] || ""}</small>
           </div>
           <ChevronRight size={15} />
         </button>
@@ -113,13 +160,6 @@ export function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="demo-note">
-            <ShieldCheck size={18} />
-            <div>
-              <strong>Mode Demo</strong>
-              <small>Data aman di perangkat Anda</small>
-            </div>
-          </div>
           <Button
             className="collapse-button"
             variant="ghost"
@@ -132,6 +172,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </aside>
       <div className="workspace">
+        <StatusBanners />
         <header className="topbar">
           <div className="breadcrumb">
             <button
@@ -142,9 +183,9 @@ export function Shell({ children }: { children: ReactNode }) {
               <Menu size={22} />
             </button>
             <Store size={15} />
-            <span>{data.settings.name}</span>
+            <span>{storeName}</span>
             <ChevronRight size={13} />
-            <strong>{menu.find((m) => m.path === pathname)?.label ?? "Halaman"}</strong>
+            <strong>{current?.label ?? "Halaman"}</strong>
           </div>
           <div className="topbar-right">
             <span className="header-date">
@@ -155,16 +196,20 @@ export function Shell({ children }: { children: ReactNode }) {
                 year: "numeric",
               })}
             </span>
-            <span className="demo-badge">DEMO</span>
             <button
               className="notification-button"
               aria-label="Notifikasi"
               onClick={() => setNotice(true)}
             >
               <Bell size={19} />
-              <i />
+              {lowCount > 0 && <i />}
             </button>
-            <div className="header-user">
+            <button
+              className="header-user"
+              aria-label="Akun saya: ganti password"
+              title="Ganti password"
+              onClick={() => setAccount(true)}
+            >
               <div className="avatar">
                 {user.name
                   .split(" ")
@@ -174,15 +219,15 @@ export function Shell({ children }: { children: ReactNode }) {
               </div>
               <div>
                 <strong>{user.name}</strong>
-                <small>{user.role}</small>
+                <small>{ROLE_LABEL[user.role]}</small>
               </div>
-            </div>
+            </button>
             <button
               className="logout-button"
               aria-label="Logout"
               title="Logout"
-              onClick={() => {
-                setData((d) => ({ ...d, session: null }));
+              onClick={async () => {
+                await logout();
                 navigate({ to: "/login" });
                 toast.success("Anda berhasil keluar.");
               }}
@@ -191,13 +236,15 @@ export function Shell({ children }: { children: ReactNode }) {
             </button>
           </div>
         </header>
-        <main className="main-content">{children}</main>
+        <main className="main-content">
+          {isConnected(pathname) ? children : <NotConnected title={current?.label ?? "Halaman"} />}
+        </main>
         <footer className="app-footer">
           <span>© {new Date().getFullYear()} KasirKu. Kelola toko, lebih mudah.</span>
           <button
             onClick={() =>
               toast.info(
-                "Bantuan demo: F2 untuk cari produk, F9 untuk bayar. Akun owner dan kasir menggunakan sandi 123456.",
+                "Bantuan: tekan F2 untuk mencari produk dan F9 untuk membayar di layar Kasir.",
               )
             }
           >
@@ -208,24 +255,27 @@ export function Shell({ children }: { children: ReactNode }) {
         </footer>
       </div>
       <Modal title="Notifikasi toko" open={notice} onClose={() => setNotice(false)}>
-        <p>{low.length} produk memerlukan perhatian stok.</p>
-        {low.slice(0, 5).map((p) => (
+        <p>{lowCount} produk memerlukan perhatian stok.</p>
+        {low.data?.items.map((p) => (
           <div className="notification-row" key={p.id}>
             {p.name}
             <strong>
-              {p.stock} {p.unit}
+              {qtyText(p.stock)} {p.unit}
             </strong>
           </div>
         ))}
-        <Button
-          onClick={() => {
-            setNotice(false);
-            navigate({ to: "/stok" });
-          }}
-        >
-          Lihat stok
-        </Button>
+        {user.role === "owner" && (
+          <Button
+            onClick={() => {
+              setNotice(false);
+              navigate({ to: "/stok" });
+            }}
+          >
+            Lihat stok
+          </Button>
+        )}
       </Modal>
+      <AccountDialog open={account} onClose={() => setAccount(false)} />
     </div>
   );
 }

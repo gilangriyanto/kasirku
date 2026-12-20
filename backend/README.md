@@ -142,3 +142,9 @@ Definisi angka laporan ada di `docs/DECISIONS.md` ("Laporan"). Ukur kecepatan pa
 | `POST system/migrate` `{password}` (Pemilik) | cadangan wajib -> pemeliharaan -> migrasi; tidak memakai Idempotency-Key (DDL) tetapi dijaga kunci `GET_LOCK` |
 
 Semua POST selain `auth/*`, `system/migrate`, dan `sales/quote` tetap wajib `Idempotency-Key`. Bila database tertinggal/pemeliharaan, POST ditolak 503 (`db_outdated` / `maintenance`). `auth/me` memuat `system`.
+
+## Tambahan Langkah 3A
+
+- Migrasi 006: kolom sales.payment_ref dan pengaturan equire_transfer_ref (transfer wajib nomor referensi; bisa dimatikan Pemilik).
+- GET system/status (tanpa login) juga mengembalikan store_name untuk halaman login.
+- GET sales/{id} mengembalikan customer_name.

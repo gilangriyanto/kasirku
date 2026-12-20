@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { seed, type Count } from "@/lib/demo";
+import { type Count } from "@/lib/demo";
+import { sampleSeed as seed } from "./demo-fixture";
 import {
   adjustStock,
   makePurchases,

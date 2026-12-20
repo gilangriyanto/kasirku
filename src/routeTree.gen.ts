@@ -15,6 +15,7 @@ import { Route as KasirRouteImport } from './routes/kasir'
 import { Route as LaporanRouteImport } from './routes/laporan'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as PelangganRouteImport } from './routes/pelanggan'
+import { Route as PembaruanRouteImport } from './routes/pembaruan'
 import { Route as PembelianRouteImport } from './routes/pembelian'
 import { Route as PengaturanRouteImport } from './routes/pengaturan'
 import { Route as PenggunaRouteImport } from './routes/pengguna'
@@ -52,6 +53,11 @@ const LoginRoute = LoginRouteImport.update({
 const PelangganRoute = PelangganRouteImport.update({
   id: '/pelanggan',
   path: '/pelanggan',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PembaruanRoute = PembaruanRouteImport.update({
+  id: '/pembaruan',
+  path: '/pembaruan',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PembelianRoute = PembelianRouteImport.update({
@@ -102,6 +108,7 @@ export interface FileRoutesByFullPath {
   '/laporan': typeof LaporanRoute
   '/login': typeof LoginRoute
   '/pelanggan': typeof PelangganRoute
+  '/pembaruan': typeof PembaruanRoute
   '/pembelian': typeof PembelianRoute
   '/pengaturan': typeof PengaturanRoute
   '/pengguna': typeof PenggunaRoute
@@ -118,6 +125,7 @@ export interface FileRoutesByTo {
   '/laporan': typeof LaporanRoute
   '/login': typeof LoginRoute
   '/pelanggan': typeof PelangganRoute
+  '/pembaruan': typeof PembaruanRoute
   '/pembelian': typeof PembelianRoute
   '/pengaturan': typeof PengaturanRoute
   '/pengguna': typeof PenggunaRoute
@@ -135,6 +143,7 @@ export interface FileRoutesById {
   '/laporan': typeof LaporanRoute
   '/login': typeof LoginRoute
   '/pelanggan': typeof PelangganRoute
+  '/pembaruan': typeof PembaruanRoute
   '/pembelian': typeof PembelianRoute
   '/pengaturan': typeof PengaturanRoute
   '/pengguna': typeof PenggunaRoute
@@ -153,6 +162,7 @@ export interface FileRouteTypes {
     | '/laporan'
     | '/login'
     | '/pelanggan'
+    | '/pembaruan'
     | '/pembelian'
     | '/pengaturan'
     | '/pengguna'
@@ -169,6 +179,7 @@ export interface FileRouteTypes {
     | '/laporan'
     | '/login'
     | '/pelanggan'
+    | '/pembaruan'
     | '/pembelian'
     | '/pengaturan'
     | '/pengguna'
@@ -185,6 +196,7 @@ export interface FileRouteTypes {
     | '/laporan'
     | '/login'
     | '/pelanggan'
+    | '/pembaruan'
     | '/pembelian'
     | '/pengaturan'
     | '/pengguna'
@@ -202,6 +214,7 @@ export interface RootRouteChildren {
   LaporanRoute: typeof LaporanRoute
   LoginRoute: typeof LoginRoute
   PelangganRoute: typeof PelangganRoute
+  PembaruanRoute: typeof PembaruanRoute
   PembelianRoute: typeof PembelianRoute
   PengaturanRoute: typeof PengaturanRoute
   PenggunaRoute: typeof PenggunaRoute
@@ -254,6 +267,13 @@ declare module '@tanstack/react-router' {
       path: '/pelanggan'
       fullPath: '/pelanggan'
       preLoaderRoute: typeof PelangganRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pembaruan': {
+      id: '/pembaruan'
+      path: '/pembaruan'
+      fullPath: '/pembaruan'
+      preLoaderRoute: typeof PembaruanRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pembelian': {
@@ -322,6 +342,7 @@ const rootRouteChildren: RootRouteChildren = {
   LaporanRoute: LaporanRoute,
   LoginRoute: LoginRoute,
   PelangganRoute: PelangganRoute,
+  PembaruanRoute: PembaruanRoute,
   PembelianRoute: PembelianRoute,
   PengaturanRoute: PengaturanRoute,
   PenggunaRoute: PenggunaRoute,

@@ -27,7 +27,7 @@ import { useState } from "react";
 import { useDemo } from "./store";
 import { rupiah, day, today, saleCost, saleRevenue } from "@/lib/demo";
 import { Heading, Button, Status, Select } from "./ui";
-import { SaleDetail } from "./pos";
+import { SaleDetail } from "./pos-demo";
 export function Dashboard() {
   const { data } = useDemo();
   const [period, setPeriod] = useState("7");

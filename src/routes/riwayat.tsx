@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { History } from "@/features/pos";
+import { History } from "@/features/pos-demo";
 export const Route = createFileRoute("/riwayat")({
   head: () => ({
     meta: [
       { title: "Riwayat | KasirKu" },
-      { name: "description", content: "Kelola riwayat Toko Margo." },
+      { name: "description", content: "Kelola riwayat." },
       { property: "og:title", content: "Riwayat | KasirKu" },
-      { property: "og:description", content: "Kelola riwayat Toko Margo." },
+      { property: "og:description", content: "Kelola riwayat." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],

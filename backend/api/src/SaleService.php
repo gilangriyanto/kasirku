@@ -25,6 +25,14 @@ final class SaleService
             if (!is_array($raw) || !$raw) {
                 throw new DomainError('Keranjang masih kosong.');
             }
+            $ref = trim((string) ($in['payment_ref'] ?? ''));
+            if (mb_strlen($ref) > 60) {
+                throw new DomainError('Nomor referensi terlalu panjang (maksimal 60 karakter).');
+            }
+            if ($method === 'transfer' && $ref === '' && !$quote && Settings::bool('require_transfer_ref', true)) {
+                throw new DomainError('Isi nomor referensi transfer (lihat bukti transfer pelanggan).');
+            }
+            $paymentRef = in_array($method, ['qris', 'transfer'], true) && $ref !== '' ? $ref : null;
 
             $want = [];
             foreach ($raw as $it) {
@@ -212,13 +220,14 @@ final class SaleService
             $invoice = Counter::number('INV');
             $due = $method === 'bon' ? Clock::now()->modify('+' . max(0, Settings::int('bon_due_days', 14)) . ' days')->format('Y-m-d') : null;
             $saleId = Db::insert(
-                'INSERT INTO sales (invoice_no, sold_at, cashier_id, cashier_name, customer_id, shift_id, method, subtotal, discount, tax, rounding, total, received, change_amount, due_date, note, price_group)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO sales (invoice_no, sold_at, cashier_id, cashier_name, customer_id, shift_id, method, subtotal, discount, tax, rounding, total, received, change_amount, due_date, note, price_group, payment_ref)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 [
                     $invoice, $now, $actor['id'], $actor['name'], $customerId, $shift['id'] ?? null, $method,
                     $subtotal, $reduction, $tax, $rounding, $total, $received, $change, $due,
                     substr(trim((string) ($in['note'] ?? '')), 0, 255),
                     $groupBp > 0 ? $customer['price_group'] : null,
+                    $paymentRef,
                 ]
             );
 
@@ -294,7 +303,7 @@ final class SaleService
 
     public static function get(int $id): ?array
     {
-        $s = Db::one('SELECT * FROM sales WHERE id = ?', [$id]);
+        $s = Db::one('SELECT s.*, c.name AS customer_name FROM sales s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = ?', [$id]);
         if (!$s) {
             return null;
         }

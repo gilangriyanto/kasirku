@@ -6,9 +6,9 @@ import {
   parseCSV,
   returnSale,
   saleCost,
-  seed,
   type CartItem,
 } from "@/lib/demo";
+import { sampleSeed as seed } from "./demo-fixture";
 const item = (qty = 1): CartItem => ({
   productId: "P2",
   qty,

@@ -37,18 +37,20 @@ export function Modal({
   open,
   onClose,
   children,
+  description,
 }: {
   title: string;
   open: boolean;
   onClose: () => void;
   children: ReactNode;
+  description?: string;
 }) {
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>Kelola data demo {title.toLowerCase()}.</DialogDescription>
+          <DialogDescription>{description ?? title}</DialogDescription>
         </DialogHeader>
         {children}
       </DialogContent>
@@ -69,7 +71,7 @@ export function Confirm({
     <>
       <span onClick={() => setOpen(true)}>{children}</span>
       <Modal title={title} open={open} onClose={() => setOpen(false)}>
-        <p>Tindakan ini akan mengubah data demo. Apakah Anda yakin?</p>
+        <p>Apakah Anda yakin ingin melanjutkan?</p>
         <div className="modal-actions">
           <Button variant="outline" onClick={() => setOpen(false)}>
             Batal

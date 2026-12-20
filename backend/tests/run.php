@@ -2385,6 +2385,29 @@ t('schema.sql mencatat semua migrasi (instalasi baru tidak dianggap tertinggal);
     eq($rows, $files, 'catatan di schema.sql = berkas migrasi (checksum sama)');
 });
 
+t('Nomor referensi pembayaran: wajib untuk transfer (pengaturan), opsional untuk QRIS, tersimpan di struk, nama pelanggan di struk', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    eq(Settings::str('require_transfer_ref'), '1', 'awalnya wajib');
+    throws(DomainError::class, fn() => SaleService::checkout($c, ['method' => 'transfer', 'items' => [item(2, 1)]]), 'referensi transfer');
+    throws(DomainError::class, fn() => SaleService::checkout($c, ['method' => 'transfer', 'payment_ref' => '   ', 'items' => [item(2, 1)]]), 'referensi transfer');
+    throws(DomainError::class, fn() => SaleService::checkout($c, ['method' => 'transfer', 'payment_ref' => str_repeat('x', 61), 'items' => [item(2, 1)]]), 'terlalu panjang');
+    eq(count_of('sales'), 0, 'yang ditolak tidak tersimpan');
+    $s = SaleService::checkout($c, ['method' => 'transfer', 'payment_ref' => ' TRF-20261220-001 ', 'customer_id' => 1, 'items' => [item(2, 1)]]);
+    eq([$s['payment_ref'], $s['customer_name']], ['TRF-20261220-001', 'Budi'], 'referensi (dipangkas) dan nama pelanggan tersimpan');
+    eq(SaleService::get((int) $s['id'])['payment_ref'], 'TRF-20261220-001', 'terbaca lagi dari server (cetak ulang)');
+    eq(SaleService::checkout($c, ['method' => 'qris', 'items' => [item(2, 1)]])['payment_ref'], null, 'QRIS: referensi opsional');
+    eq(SaleService::checkout($c, ['method' => 'qris', 'payment_ref' => 'QR-1', 'items' => [item(2, 1)]])['payment_ref'], 'QR-1', 'QRIS dengan referensi');
+    eq(SaleService::checkout($c, ['method' => 'cash', 'received' => 99999, 'payment_ref' => 'abaikan', 'items' => [item(2, 1)]])['payment_ref'], null, 'tunai: referensi diabaikan');
+    // pengaturan Pemilik: tidak wajib
+    throws(ForbiddenError::class, fn() => \Kasirku\SettingsService::update($c, ['require_transfer_ref' => 0]));
+    \Kasirku\SettingsService::update($o, ['require_transfer_ref' => 0]);
+    eq(SaleService::checkout($c, ['method' => 'transfer', 'items' => [item(2, 1)]])['payment_ref'], null, 'tidak wajib bila dimatikan');
+    // quote tidak menuntut referensi (belum waktunya membayar)
+    \Kasirku\SettingsService::update($o, ['require_transfer_ref' => 1]);
+    eq(SaleService::quote($c, ['method' => 'transfer', 'items' => [item(2, 1)]])['total'], 25000, 'quote transfer tanpa referensi tetap menghitung');
+    eq(SystemService::status()['store_name'], 'Nama Toko', 'nama toko ikut di status publik (layar login)');
+});
 $failed = 0;
 foreach ($tests as $name => $fn) {
     if ((getenv('KASIRKU_ONLY') ?: '') !== '' && stripos($name, (string) getenv('KASIRKU_ONLY')) === false) {

@@ -2,7 +2,30 @@
 
 > Baca file ini dulu di awal setiap sesi.
 
-## Keputusan pemilik setelah B2+C (selesai, ter-push)
+## Langkah 3A - fondasi frontend + layar Kasir (menunggu konfirmasi untuk Langkah 3B)
+
+- [x] Vite dev server dengan proxy `/api` ke backend PHP (`npm run dev:api` port 8088; `KASIRKU_API_TARGET` untuk Apache XAMPP). Cara menjalankan di `README.md`. Dibuktikan: login lewat proxy Vite ke PHP mengembalikan cookie sesi; `/login` mengembalikan 200.
+- [x] API client tunggal `src/lib/api.ts` (cookie sesi, CSRF, Idempotency-Key, `IdempotentAttempt` = kunci sama untuk transaksi yang sama, error terpusat bahasa Indonesia, event sesi habis / database tertinggal / koneksi).
+- [x] Login tanpa akun demo, ganti password wajib, sesi habis kembali ke login (keranjang disimpan per user di localStorage, termasuk kunci idempotensi), logout, penjaga rute per role, menu mengikuti role, tanpa data seed sembako / "Gilang" / "Cilacap" (nama toko dari profil toko), banner "Database perlu diperbarui" / pemeliharaan / koneksi terputus, halaman "Pembaruan Database" (Pemilik).
+- [x] Layar Kasir tersambung API: cari/scan, qty desimal hanya produk yang mengizinkan, satuan jual, harga & total dari server (`sales/quote`), pelanggan, peringatan bon, PIN Pemilik (batas bon & diskon), wajib shift, tahan/lanjutkan dengan peringatan, bayar Tunai/QRIS/Transfer/Bon, tombol bayar nonaktif saat proses, struk dari data server.
+- [x] Backend: migrasi 006 (`sales.payment_ref`, pengaturan `require_transfer_ref`), `system/status` memuat `store_name`, `sales/{id}` memuat `customer_name`.
+- **Asumsi (butir pesan terpotong "Kalau koneksi...")**: koneksi putus/timeout saat bayar = hasil tidak pasti; tombol berubah menjadi "Coba lagi" dengan Idempotency-Key SAMA, sehingga transaksi tidak tercatat ganda. Mohon dikoreksi bila maksud Anda lain.
+- **Belum tersambung** (Langkah 3B dst.): semua halaman selain Kasir/Shift/Login/Pembaruan.
+
+### Hasil verifikasi Langkah 3A
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `php -l` (semua file PHP backend) | 0 error di PHP 8.6.1 dan 8.1.31 |
+| Tes backend `backend/tests/run.php` | **89/89** di PHP 8.6.1 dan **89/89** di PHP 8.1.31 (MariaDB 10.11.20) |
+| Smoke HTTP / Apache | **95/95** / **95/95** (+ aturan .htaccess lulus) |
+| `npx tsc --noEmit` | 0 error |
+| `npm test` | **56/56** (26 lama + 30 baru: api client, kunci idempotensi, keranjang, penjaga rute) |
+| `npm run lint` | 0 error, 17 warning (react-refresh; sebagian bawaan komponen UI template) |
+| `npm run build` | exit 0 (keluaran masih SSR/worker; SPA statis = Langkah 4) |
+| Proxy Vite -> PHP | login lewat `localhost:5199/api` berhasil, cookie sesi terbit, `/api/auth/me` 200, `/login` 200 |
+
+**Belum terbukti**: interaksi layar Kasir di browser sungguhan (tidak ada browser otomatis di lingkungan ini), MySQL 5.7 / MariaDB 10.3, hosting cPanel sungguhan.## Keputusan pemilik setelah B2+C (selesai, ter-push)
 
 - [x] Migrasi dari web (opsi A + D): `SystemService`, `DbBackup` (cadangan PHP murni, terverifikasi, bisa dipulihkan - dites memulihkan ke DB lain dan membandingkan `CHECKSUM TABLE` semua tabel), `SchemaGuard` (database tertinggal / pemeliharaan = tulis ditolak 503), reauth password, `tools/backup.php`, `migrate.php` dengan cadangan otomatis, `tools/sync-schema.php` + blok `schema_migrations` di `schema.sql`. Migrasi 005.
 - [x] Tahanan kedaluwarsa 7 hari (pengaturan). [x] Ringkasan shift kasir (tanpa uang diharapkan) + blind count dites. [x] `POST sales/quote`.

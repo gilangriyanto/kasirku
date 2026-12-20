@@ -103,3 +103,10 @@ Diukur dengan `backend/tests/perf.php`: 50.000 faktur setahun (~150.000 item, 4.
 - **Transaksi ditahan kedaluwarsa otomatis** setelah **7 hari** (pengaturan `held_expire_days`, 0 = tidak pernah; Pemilik mengubah). Yang kedaluwarsa tidak tampil dan tidak bisa dilanjutkan; dibersihkan oleh pembersihan berkala. Keranjang yang sudah terlanjur dibuka lalu dibayar setelah lewat batas tetap sah.
 - **Kasir mendapat ringkasan shift sendiri** (`GET shifts/summary`): daftar transaksinya di shift berjalan (untuk cetak ulang struk), **tanpa** uang tunai yang diharapkan, tanpa total per metode. **Tutup shift = blind count**: kasir memasukkan hitungan fisik lebih dulu; barulah server mengembalikan yang diharapkan dan selisihnya.
 - **Hitung ulang di server (`POST sales/quote`)** (usulan teknis untuk memenuhi "frontend tidak menghitung angka final"): menjalankan aturan checkout yang sama persis lalu membatalkannya (tidak menyimpan apa pun, tidak memakai nomor faktur, tanpa Idempotency-Key). Tindakan yang butuh PIN dikembalikan di `needs_pin`; kesalahan (stok kurang dll.) dilempar seperti checkout.
+
+
+## Langkah 3A (Desember 2026)
+
+- **Nomor referensi transfer**: pengaturan equire_transfer_ref (awal: **wajib**, Pemilik bisa mematikan). Disimpan di sales.payment_ref (maks 60 karakter) hanya untuk QRIS/Transfer. Ini keputusan bawaan yang aman, bukan aturan pemilik; mohon dikonfirmasi.
+- **Koneksi putus saat bayar** (butir pesan terpotong): diasumsikan hasil tidak pasti, kasir mengulang dengan Idempotency-Key yang sama; keranjang dan kunci tersimpan di perangkat sehingga selamat dari muat ulang. USULAN, mohon dikonfirmasi.
+- **Halaman yang belum tersambung** disembunyikan di balik pesan elum tersambung (bukan data demo) agar data demo di browser tidak dikira data toko. Tampilan demo lama hanya bila VITE_DEMO_PAGES=1.

@@ -21,7 +21,7 @@ final class SystemService
     public static function status(): array
     {
         $block = SchemaGuard::writeBlock();
-        return ['ok' => $block === null, 'code' => $block['code'] ?? null, 'message' => $block['message'] ?? null];
+        return ['ok' => $block === null, 'code' => $block['code'] ?? null, 'message' => $block['message'] ?? null, 'store_name' => Settings::str('store_name', 'KasirKu')];
     }
 
     /** Rencana pembaruan: apa yang akan dijalankan. Hanya Pemilik. */

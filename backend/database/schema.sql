@@ -31,6 +31,7 @@ INSERT INTO settings (k, v) VALUES
   ('group_discount_kontraktor', '0'),
   ('bon_overdue_policy', 'warn'),
   ('held_expire_days', '7'),
+  ('require_transfer_ref', '1'),
   ('maintenance_at', '2000-01-01 00:00:00');
 
 CREATE TABLE users (
@@ -201,6 +202,7 @@ CREATE TABLE sales (
   voided_at DATETIME NULL,
   voided_by BIGINT UNSIGNED NULL,
   void_reason VARCHAR(255) NULL,
+  payment_ref VARCHAR(60) NULL,
   UNIQUE KEY uq_sales_invoice (invoice_no),
   KEY ix_sales_date (sold_at),
   KEY ix_sales_customer (customer_id, method),
@@ -425,5 +427,6 @@ INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES
   ('002', 'diskon_grup_batas_bon', '2dc1904a2a914ea2ba1d1fb50a0921d9cf91968b75c594c18c777a766d36f943', NOW()),
   ('003', 'satuan_beli', '3a59d84c3ddc94df8f516aa462e477c1003166782136048b8d44308c788a0783', NOW()),
   ('004', 'indeks_laporan', '2c82cb5359e715f32ddb766f7ebbe9ea96dfba811c9214bb8eecd3b3dff91529', NOW()),
-  ('005', 'tahanan_kedaluwarsa', 'b54c830f4cf25ffc038f6af00173eb4ed3127e9576a435236e944d6d6d44d0ff', NOW());
+  ('005', 'tahanan_kedaluwarsa', 'b54c830f4cf25ffc038f6af00173eb4ed3127e9576a435236e944d6d6d44d0ff', NOW()),
+  ('006', 'referensi_pembayaran', 'b249318e77ca5865d509b492c80fda4f6f672fa16135bd1abe1200d455531e01', NOW());
 -- END schema_migrations

@@ -8,14 +8,16 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { DemoProvider } from "@/features/store";
+import { CartProvider } from "@/features/kasir/cart-store";
+import { SessionProvider } from "@/lib/session";
+import { demoPagesEnabled } from "@/lib/access";
 import { Shell } from "@/features/shell";
 import { Toaster } from "@/components/ui/sonner";
 import { searchSchema } from "@/features/ui";
-import { reportLovableError } from "../lib/lovable-error-reporting";
 
 function NotFoundComponent() {
   return (
@@ -42,9 +44,6 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
-  useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -89,17 +88,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "KasirKu — Kasir Toko" },
       {
         name: "description",
-        content: "Demo kasir retail Toko Margo, Cilacap. Kelola transaksi, stok dan laporan.",
+        content: "Sistem kasir toko: transaksi, stok, dan laporan.",
       },
-      { name: "author", content: "Lovable" },
       { property: "og:title", content: "KasirKu — Kasir Toko" },
       {
         property: "og:description",
-        content: "Demo kasir retail Toko Margo, Cilacap. Kelola transaksi, stok dan laporan.",
+        content: "Sistem kasir toko: transaksi, stok, dan laporan.",
       },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
+      { name: "twitter:card", content: "summary" },
     ],
     links: [
       {
@@ -138,13 +135,24 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Required: nested routes render here. Removing <DemoProvider><Shell><Outlet /></Shell><Toaster position="top-right" richColors /></DemoProvider> breaks all child routes. */}
-      <DemoProvider>
-        <Shell>
-          <Outlet />
-        </Shell>
-        <Toaster position="top-right" richColors />
-      </DemoProvider>
+      <SessionProvider>
+        <CartProvider>
+          <App />
+        </CartProvider>
+      </SessionProvider>
     </QueryClientProvider>
   );
+}
+
+/** Halaman demo lama (data di localStorage) hanya hidup bila VITE_DEMO_PAGES=1; di produksi tidak dipakai. */
+function App() {
+  const body = (
+    <>
+      <Shell>
+        <Outlet />
+      </Shell>
+      <Toaster position="top-right" richColors />
+    </>
+  );
+  return demoPagesEnabled() ? <DemoProvider>{body}</DemoProvider> : body;
 }
