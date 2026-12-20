@@ -161,6 +161,8 @@ try {
         ['POST', '#^users/(\d+)$#', fn($u, $p, $b) => UserService::update($u, (int) $p[0], $b)],
         ['POST', '#^users/(\d+)/password$#', fn($u, $p, $b) => UserService::resetPassword($u, (int) $p[0], (string) ($b['password'] ?? ''))],
         ['POST', '#^users/(\d+)/active$#', fn($u, $p, $b) => UserService::setActive($u, (int) $p[0], (bool) ($b['active'] ?? false))],
+        ['GET', '#^shifts$#', fn($u, $p, $b, $q) => HistoryService::shifts($u, $q)],
+        ['GET', '#^shifts/(\d+)$#', fn($u, $p) => HistoryService::shift($u, (int) $p[0])],
         ['GET', '#^shifts/summary$#', fn($u) => ShiftService::summary($u)],
         ['GET', '#^shifts/active$#', fn($u) => ['shift' => ShiftService::activeFor($u['id'])]],
         ['POST', '#^shifts/open$#', fn($u, $p, $b) => ShiftService::open($u, $b['opening_cash'] ?? null)],

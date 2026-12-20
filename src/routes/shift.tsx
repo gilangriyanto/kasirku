@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ShiftPage } from "@/features/kasir/shift-panel";
+import { ShiftRoute } from "@/features/shift-semua";
 export const Route = createFileRoute("/shift")({
   head: () => ({
     meta: [
@@ -11,5 +11,5 @@ export const Route = createFileRoute("/shift")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  component: ShiftPage,
+  component: ShiftRoute,
 });

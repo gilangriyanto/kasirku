@@ -2521,6 +2521,32 @@ t('Riwayat: faktur bon pelanggan, status jatuh tempo benar, pelanggan baru tidak
     eq(HistoryService::customerInvoices($c, 1)['invoices'][0]['pay_status'], 'lunas', 'lunas tidak lagi lewat tempo');
 });
 
+t('Shift (Pemilik): daftar semua shift dengan selisih blind count, detail per metode, kasir ditolak', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2)]]); // MCB 25000 x2 = 50000 tunai
+    SaleService::checkout($c, ['method' => 'qris', 'items' => [item(2, 1)]]);
+    $void = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 1)]]);
+    SaleService::void($o, (int) $void['id'], 'Salah input', null);
+    $open = HistoryService::shifts($o, ['status' => 'active']);
+    eq(count($open['items']), 2, 'dua shift berjalan (Pemilik dan kasir)');
+    $mine = array_values(array_filter($open['items'], fn($s) => $s['user_id'] === (int) $c['id']))[0];
+    eq([$mine['status'], $mine['counted_cash'], $mine['difference'], $mine['sales_count'], $mine['void_count']], ['active', null, null, 2, 1], 'shift berjalan: belum ada hitungan fisik');
+    // uang kembalian void dicatat di shift milik yang mem-void (Pemilik), sehingga laci kasir tetap +25.000 dari penjualan yang di-void; QRIS bukan kas
+    eq($mine['expected_cash'], 200000 + 50000 + 25000, 'yang diharapkan live: modal + kas tunai shift ini');
+    $r = ShiftService::close($c, 265000); // kurang 10.000
+    eq($r['difference'], -10000, 'selisih saat tutup');
+    $closed = HistoryService::shifts($o, ['status' => 'closed', 'user_id' => (int) $c['id']]);
+    eq(count($closed['items']), 1, 'filter user + status');
+    eq([$closed['items'][0]['expected_cash'], $closed['items'][0]['counted_cash'], $closed['items'][0]['difference']], [275000, 265000, -10000], 'hasil blind count tersimpan');
+    $d = HistoryService::shift($o, (int) $mine['id']);
+    eq(array_column($d['by_method'], 'total', 'method'), ['cash' => 50000, 'qris' => 25000], 'total per metode (void tidak dihitung)');
+    eq(count($d['sales']), 3, 'semua transaksi shift termasuk void');
+    throws(ForbiddenError::class, fn() => HistoryService::shifts($c, []));
+    throws(ForbiddenError::class, fn() => HistoryService::shift($c, (int) $mine['id']));
+    throws(DomainError::class, fn() => HistoryService::shift($o, 99999), 'Shift tidak ditemukan');
+    throws(DomainError::class, fn() => HistoryService::shifts($o, ['status' => 'x']), 'tidak valid');
+});
 t('Riwayat: pembelian, hutang supplier, kas, mutasi stok, dan opname hanya untuk Pemilik', function () {
     [$o, $c] = fixtures();
     withShifts($o, $c);

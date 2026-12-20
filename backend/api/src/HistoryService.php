@@ -370,6 +370,97 @@ final class HistoryService
         ];
     }
 
+    // ------------------------------------------------------------------ shift (tampilan Pemilik)
+
+    private static function shiftRow(array $r): array
+    {
+        $closed = $r['status'] === 'closed';
+        $expected = $closed ? (int) $r['expected_cash'] : ShiftService::expected($r);
+        return [
+            'id' => (int) $r['id'], 'user_id' => (int) $r['user_id'], 'user_name' => $r['user_name'], 'status' => $r['status'],
+            'opened_at' => $r['opened_at'], 'closed_at' => $r['closed_at'], 'opening_cash' => (int) $r['opening_cash'],
+            'expected_cash' => $expected, 'counted_cash' => $closed ? (int) $r['counted_cash'] : null,
+            'difference' => $closed ? (int) $r['counted_cash'] - $expected : null,
+            'sales_count' => (int) ($r['sales_count'] ?? 0), 'sales_total' => (int) ($r['sales_total'] ?? 0), 'void_count' => (int) ($r['void_count'] ?? 0),
+        ];
+    }
+
+    /** Semua shift (Pemilik): hasil hitung fisik (blind count), selisih, jumlah dan nilai transaksi. Filter: from, to, user_id, status (active|closed). */
+    public static function shifts(array $actor, array $q): array
+    {
+        Permissions::require($actor, 'report.read');
+        $where = ['1 = 1'];
+        $args = [];
+        [$start, $end] = self::range($q);
+        if ($start !== null) {
+            $where[] = 'h.opened_at >= ?';
+            $args[] = $start;
+        }
+        if ($end !== null) {
+            $where[] = 'h.opened_at < ?';
+            $args[] = $end;
+        }
+        if (!empty($q['user_id'])) {
+            $where[] = 'h.user_id = ?';
+            $args[] = (int) $q['user_id'];
+        }
+        if (!empty($q['status'])) {
+            if (!in_array((string) $q['status'], ['active', 'closed'], true)) {
+                throw new DomainError('Status shift tidak valid.');
+            }
+            $where[] = 'h.status = ?';
+            $args[] = (string) $q['status'];
+        }
+        $w = implode(' AND ', $where);
+        [$page, $per, $off] = self::paging($q);
+        $total = (int) Db::one("SELECT COUNT(*) c FROM shifts h WHERE $w", $args)['c'];
+        $rows = Db::all(
+            "SELECT h.*, u.name AS user_name,
+                    (SELECT COUNT(*) FROM sales s WHERE s.shift_id = h.id AND s.status = 'completed') AS sales_count,
+                    (SELECT COALESCE(SUM(s.total), 0) FROM sales s WHERE s.shift_id = h.id AND s.status = 'completed') AS sales_total,
+                    (SELECT COUNT(*) FROM sales s WHERE s.shift_id = h.id AND s.status = 'void') AS void_count
+             FROM shifts h JOIN users u ON u.id = h.user_id WHERE $w ORDER BY h.opened_at DESC, h.id DESC LIMIT $per OFFSET $off",
+            $args
+        );
+        return ['items' => array_map([self::class, 'shiftRow'], $rows), 'total' => $total, 'page' => $page, 'per_page' => $per, 'pages' => max(1, (int) ceil($total / $per))];
+    }
+
+    /** Detail shift: ringkasan seperti di daftar + total per metode, kas masuk/keluar, dan semua transaksinya. */
+    public static function shift(array $actor, int $id): array
+    {
+        Permissions::require($actor, 'report.read');
+        $r = Db::one(
+            "SELECT h.*, u.name AS user_name,
+                    (SELECT COUNT(*) FROM sales s WHERE s.shift_id = h.id AND s.status = 'completed') AS sales_count,
+                    (SELECT COALESCE(SUM(s.total), 0) FROM sales s WHERE s.shift_id = h.id AND s.status = 'completed') AS sales_total,
+                    (SELECT COUNT(*) FROM sales s WHERE s.shift_id = h.id AND s.status = 'void') AS void_count
+             FROM shifts h JOIN users u ON u.id = h.user_id WHERE h.id = ?",
+            [$id]
+        );
+        if (!$r) {
+            throw new DomainError('Shift tidak ditemukan.');
+        }
+        $row = self::shiftRow($r);
+        $row['by_method'] = array_map(fn($m) => ['method' => $m['method'], 'count' => (int) $m['n'], 'total' => (int) $m['t']], Db::all(
+            "SELECT method, COUNT(*) n, COALESCE(SUM(total), 0) t FROM sales WHERE shift_id = ? AND status = 'completed' GROUP BY method ORDER BY method",
+            [$id]
+        ));
+        $cash = Db::one(
+            "SELECT COALESCE(SUM(CASE WHEN direction = 'in' THEN amount END), 0) cin, COALESCE(SUM(CASE WHEN direction = 'out' THEN amount END), 0) cout FROM cash_entries WHERE shift_id = ?",
+            [$id]
+        );
+        $row['cash_in'] = (int) $cash['cin'];
+        $row['cash_out'] = (int) $cash['cout'];
+        $row['sales'] = array_map(fn($s) => [
+            'id' => (int) $s['id'], 'invoice_no' => $s['invoice_no'], 'sold_at' => $s['sold_at'], 'method' => $s['method'], 'total' => (int) $s['total'],
+            'status' => $s['status'], 'customer_name' => $s['customer_name'], 'cashier_name' => $s['cashier_name'],
+        ], Db::all(
+            'SELECT s.id, s.invoice_no, s.sold_at, s.method, s.total, s.status, s.cashier_name, c.name AS customer_name
+             FROM sales s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.shift_id = ? ORDER BY s.sold_at DESC, s.id DESC LIMIT 500',
+            [$id]
+        ));
+        return $row;
+    }
     // ------------------------------------------------------------------ stok
 
     /** Mutasi stok. Filter: product_id, type, from, to, page, per_page. Hanya Pemilik. */
