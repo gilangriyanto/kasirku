@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Customers } from "@/features/people";
+import { Customers } from "@/features/orang";
 export const Route = createFileRoute("/pelanggan")({
   head: () => ({
     meta: [

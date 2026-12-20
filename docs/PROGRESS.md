@@ -2,6 +2,21 @@
 
 > Baca file ini dulu di awal setiap sesi.
 
+## Langkah 3B - halaman operasional tersambung API (menunggu konfirmasi untuk Langkah 3C)
+
+Commit per halaman: Riwayat `3eef679` (endpoint baca `3b48eef`), Produk `1e8bfe1`, koreksi kotak centang + aturan pemeriksaan `bf37486`, lalu Stok, Pembelian, Pelanggan/Supplier, Kas. Semua memakai komponen bersama `src/features/ops/kit.tsx` (`useWrite` dengan Idempotency-Key per aksi, `ServerTable`, `FormError`, `DownloadButton`).
+
+- Riwayat: filter, detail, SALINAN, retur (PIN), void, CSV. Produk: tab Produk/Kategori/Satuan, impor CSV dua tahap, label barcode. Stok: stok saat ini, penyesuaian, opname (snapshot), mutasi. Pembelian: multi-baris satuan beli, Lunas/Tempo, retur. Pelanggan/Supplier: CRUD, bayar bon/hutang dengan alokasi tertua, status faktur. Kas: manual, koreksi pembalik, otomatis read-only.
+- Kotak centang memakai komponen `Check` (label terhubung ke input; teks bisa diklik), dites e2e.
+- Aturan baru di AGENTS.md: sebelum SETIAP push jalankan tsc, npm test, lint 0 error, build, dan e2e PENUH.
+- Jujur: commit `3eef679` sempat ter-push dengan 3 error lint di `e2e/helpers.ts` (diperbaiki di `1e8bfe1`).
+
+### Yang belum terbukti (3B)
+
+- Semua tes e2e memakai MariaDB 10.11 + PHP 8.6 di laptop; belum di MySQL 5.7/hosting sungguhan.
+- Cetak label barcode dan struk ke printer fisik belum dicoba (hanya tampilan di layar).
+- Grup harga pelanggan belum memengaruhi harga jual (menunggu keputusan pemilik).
+- Dialog opname memuat data saat dibuka; penjualan yang terjadi sesudahnya baru tampil di kolom "Sekarang" setelah dibuka ulang (hasil finalisasi tetap benar karena dihitung server).
 ## Langkah 3A - fondasi frontend + layar Kasir (menunggu konfirmasi untuk Langkah 3B)
 
 - [x] Vite dev server dengan proxy `/api` ke backend PHP (`npm run dev:api` port 8088; `KASIRKU_API_TARGET` untuk Apache XAMPP). Cara menjalankan di `README.md`. Dibuktikan: login lewat proxy Vite ke PHP mengembalikan cookie sesi; `/login` mengembalikan 200.
@@ -119,7 +134,7 @@ Sanity check kualitas tes: dua mutasi keuangan sengaja dimasukkan (retur bon, ur
 
 | # | Poin | Status | Bukti / catatan |
 |---|---|---|---|
-| 1 | Pelanggan baru ngebon langsung "Lewat Tempo" / Invalid Date | **Sebagian** | Server mengisi jatuh tempo otomatis (30 hari, sesuai DECISIONS) — tes "uang kurang ditolak; bon wajib pelanggan; bon tidak masuk kas". Tampilan status belum ada (API daftar pelanggan dan frontend belum). |
+| 1 | Pelanggan baru ngebon langsung "Lewat Tempo" / Invalid Date | **Tertutup** | Server mengisi jatuh tempo (30 hari) dan menghitung status per faktur; tampilan memakai status dari server, jatuh tempo kosong tampil "-". e2e UJI-TOKO 6 dan "Pelanggan baru tanpa transaksi" memeriksa tidak ada "Invalid Date" atau "Lewat tempo". |
 | 2 | Label "Produk Terlaris 30 hari" salah | **Belum** | Laporan belum dibuat (Langkah 2). |
 | 3 | Zona waktu UTC | **Tertutup** | Tes "Jam 06.00 WIB", "Jam 00.30 WIB dan pergantian hari", "Sesi login memakai jam WIB" dengan PHP berzona UTC; semua waktu lewat `Clock`. |
 | 4 | Hapus produk di transaksi ditahan → crash | **Sebagian** | Skema soft delete (`active`); checkout menolak produk nonaktif — tes "produk nonaktif tidak bisa dijual". Endpoint nonaktifkan produk dan transaksi ditahan belum ada. |

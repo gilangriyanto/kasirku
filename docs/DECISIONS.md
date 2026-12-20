@@ -110,3 +110,10 @@ Diukur dengan `backend/tests/perf.php`: 50.000 faktur setahun (~150.000 item, 4.
 - **Nomor referensi transfer**: pengaturan equire_transfer_ref (awal: **wajib**, Pemilik bisa mematikan). Disimpan di sales.payment_ref (maks 60 karakter) hanya untuk QRIS/Transfer. Ini keputusan bawaan yang aman, bukan aturan pemilik; mohon dikonfirmasi.
 - **Koneksi putus saat bayar** (butir pesan terpotong): diasumsikan hasil tidak pasti, kasir mengulang dengan Idempotency-Key yang sama; keranjang dan kunci tersimpan di perangkat sehingga selamat dari muat ulang. USULAN, mohon dikonfirmasi.
 - **Halaman yang belum tersambung** disembunyikan di balik pesan elum tersambung (bukan data demo) agar data demo di browser tidak dikira data toko. Tampilan demo lama hanya bila VITE_DEMO_PAGES=1.
+
+## Langkah 3B (Desember 2026)
+
+- **Riwayat untuk kasir**: pengaturan `cashier_see_all_history` (awal: **mati**). Kasir hanya melihat transaksinya sendiri; Pemilik bisa membuka agar kasir melihat semua. Detail transaksi kasir lain ditolak server (403).
+- **Retur pembelian**: jumlah dalam satuan beli bila item dibeli dalam dus/roll; server mengonversi. Uang kembali hanya dicatat ke kas bila faktur dibayar tunai dan hutang sudah lunas (aturan lama, tidak diubah).
+- **Pembayaran bon/hutang**: jumlah melebihi saldo ditolak di UI dan server; kasir boleh membayar bon, hanya Pemilik membayar hutang supplier dan mengatur batas bon/grup harga.
+- **Tanggal jatuh tempo kosong** ditampilkan "-" (tidak pernah "Invalid Date"). Status per faktur selalu dari server.

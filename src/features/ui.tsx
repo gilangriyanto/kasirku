@@ -38,16 +38,20 @@ export function Modal({
   onClose,
   children,
   description,
+  wide,
 }: {
   title: string;
   open: boolean;
   onClose: () => void;
   children: ReactNode;
   description?: string;
+  wide?: boolean;
 }) {
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent
+        className={"max-h-[90vh] overflow-y-auto " + (wide ? "sm:max-w-4xl" : "sm:max-w-xl")}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description ?? title}</DialogDescription>

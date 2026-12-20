@@ -9,14 +9,14 @@ Yang bisa diotomatiskan akan dijadikan tes (backend: `backend/tests/run.php`). K
 | 3 | Beli 12 pcs, harga grosir tingkat terpakai otomatis. | sebagian (tingkat qty dites; pembelian dalam satuan dus belum) |
 | 4 | Dua kasir bersamaan menjual barang yang stoknya tinggal 1: hanya satu berhasil, nomor faktur tidak ganda atau loncat. | **otomatis** (run.php: "Race: dua kasir...", "Race: banyak kasir membuat faktur...") |
 | 5 | Tombol bayar ditekan dua kali / koneksi putus saat bayar: tercatat sekali. | **otomatis** (e2e di layar Kasir: tekan dua kali, koneksi putus setelah server mencatat, API gagal sebelum sampai server, "Coba lagi" memakai kunci sama; run.php: 5 tes Idempotency termasuk request kedua saat yang pertama masih diproses; smoke-http) |
-| 6 | Kontraktor ngebon 3 faktur, bayar sebagian: alokasi ke faktur tertua, status dan saldo benar, jatuh tempo terisi otomatis. | sebagian (2 faktur dites; jatuh tempo 30 hari dites; 3 faktur + status belum) |
-| 7 | Retur sebagian atas bon yang sudah dibayar sebagian: kas dan saldo benar. | sebagian (retur penuh dites; retur sebagian belum) |
-| 8 | Void: stok dan kas kembali, tercatat di audit log. | **otomatis** (run.php: 7 tes Void: tunai, retur parsial, QRIS, bon, PIN kasir, shift tertutup, race) |
+| 6 | Kontraktor ngebon 3 faktur, bayar sebagian: alokasi ke faktur tertua, status dan saldo benar, jatuh tempo terisi otomatis. | **otomatis** (e2e `orang.e2e.ts`: 3 faktur bon, bayar sebagian, alokasi ke faktur tertua, status, saldo, jatuh tempo; tidak ada Invalid Date) |
+| 7 | Retur sebagian atas bon yang sudah dibayar sebagian: kas dan saldo benar. | **otomatis** (e2e `riwayat.e2e.ts`: retur atas bon dibayar sebagian dengan PIN, saldo 56.000) |
+| 8 | Void: stok dan kas kembali, tercatat di audit log. | **otomatis** (run.php + e2e `riwayat.e2e.ts`: alasan wajib, stok/kas/audit, kasir di shift tertutup ditolak) |
 | 9 | Kasir mencoba diskon di atas batas tanpa PIN, membuka menu Pemilik lewat URL, atau memanggil API langsung: ditolak server. | **otomatis** (run.php + smoke-http; e2e `e2e/uji-toko.e2e.ts`: PIN salah ditolak, halaman Pemilik lewat URL kembali ke Kasir, API langsung 403) |
 | 10 | Transaksi jam 06.00 WIB tercatat di tanggal hari ini. | **otomatis** (run.php: 3 tes zona waktu dengan PHP berzona UTC) |
 | 11 | Tutup shift: selisih laci benar, transaksi shift terkunci. | sebagian (selisih laci dites; penguncian transaksi belum) |
-| 12 | Opname: ada penjualan saat menghitung, stok akhir tetap benar. | sebagian (ada di Fase 0) |
-| 13 | Struk rapi di 58mm dan 80mm, cetak ulang berlabel "SALINAN". | sebagian (foto layar struk 58mm dan 80mm di `docs/screenshots/` sudah dicek mata; cetak ke printer termal dan label "SALINAN" belum) |
+| 12 | Opname: ada penjualan saat menghitung, stok akhir tetap benar. | **otomatis** (run.php + e2e `stok.e2e.ts`: penjualan saat menghitung, stok akhir = stok sekarang + selisih) |
+| 13 | Struk rapi di 58mm dan 80mm, cetak ulang berlabel "SALINAN". | sebagian (foto layar 58mm/80mm dicek mata; cetak ulang berlabel "SALINAN" dites e2e; cetak ke printer termal belum) |
 | 14 | Backup dibuat, database dihapus, restore berhasil, data utuh. | belum (manual) |
 | 15 | PPN aktif dan nonaktif: total dan struk benar. | sebagian (PPN aktif ada di Fase 0) |
 | 16 | Impor 500 produk dari CSV: pratinjau menunjukkan baris salah + alasan, baru tersimpan setelah konfirmasi; satu baris salah = tidak ada yang tersimpan. | **otomatis** (run.php: 4 tes CSV; smoke-http) |

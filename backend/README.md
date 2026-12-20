@@ -74,6 +74,9 @@ Akun dengan password sementara hanya bisa mengakses `auth/me` dan `auth/password
 | `POST sales/items/{id}/return` `{qty}` | pemilik |
 | `POST purchases`, `POST purchases/items/{id}/return`, `POST debts/suppliers/{id}/pay` | pemilik |
 | `POST stock/adjust`, `POST stock/counts`, `POST stock/counts/{id}/save` | pemilik |
+| `GET sales` (filter `from,to,method,cashier_id,status,q,page`; `format=csv` Pemilik), `GET sales/{id}` | login (kasir: milik sendiri, kecuali `cashier_see_all_history`) |
+| `GET purchases`, `GET purchases/{id}`, `GET stock/movements`, `GET stock/counts`, `GET stock/counts/{id}`, `GET cash`, `GET suppliers/{id}/invoices` | pemilik |
+| `GET customers/{id}/invoices` (faktur bon + status + pembayaran + riwayat) | login (`customer.read`) |
 | `POST cash`, `POST cash/{id}/reverse` | pemilik |
 
 ## Aturan penting
