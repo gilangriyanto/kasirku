@@ -19,6 +19,7 @@ if (count($files) !== 1) {
     fwrite(STDERR, "Pemakaian: php restore.php <berkas.sql> [--yes]\n");
     exit(2);
 }
+$t0 = microtime(true);
 try {
     $config = kasirku_load_config();
     $dir = Kasirku\DbBackup::dirFromConfig($config);
@@ -43,7 +44,8 @@ try {
         fwrite(STDERR, "PERINGATAN: hasil ({$after['tables']} tabel, {$after['rows']} baris) tidak sama dengan cadangan ({$info['tables']} tabel, {$info['rows']} baris). Jangan dipakai; hubungi pengembang.\n");
         exit(1);
     }
-    echo "SELESAI dan terverifikasi: {$after['tables']} tabel, {$after['rows']} baris sama dengan cadangan.\n";
+    echo "SELESAI dan terverifikasi: {$after['tables']} tabel, {$after['rows']} baris sama dengan cadangan ("
+        . round(microtime(true) - $t0, 1) . ' dtk, memori puncak ' . round(memory_get_peak_usage(true) / 1048576, 1) . " MB).\n";
 } catch (Throwable $e) {
     fwrite(STDERR, 'GAGAL: ' . $e->getMessage() . "\n");
     exit(1);

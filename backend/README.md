@@ -158,4 +158,4 @@ Semua POST selain `auth/*`, `system/migrate`, dan `sales/quote` tetap wajib `Ide
 - Instalasi sekali pakai: `deploy/install/index.php` memanggil `Installer::run` (DB kosong -> migrasi -> Pemilik -> config -> kunci).
 - Endpoint Pemilik: `GET backups`, `POST backups` (buat cadangan; tidak memakai Idempotency-Key), `GET backups/{berkas}` (unduh). Semuanya diaudit.
 - Alat CLI (`backend/tools`, di paket: `api/tools`): `backup.php [--tag=harian] [--keep=14]`, `restore.php <berkas> [--yes]`, `migrate.php`, `maintenance.php`. Hanya CLI (web = 404).
-- Uji paket: `powershell -File backend\tests\uji-paket.ps1 -Repo <repo>` lalu `$env:E2E_BASE_URL='http://127.0.0.1:8190'; npx playwright test`, kemudian `-Action down`.
+- Uji paket: `powershell -File backend\tests\uji-paket.ps1 -Repo <repo>` lalu `$env:E2E_BASE_URL='http://127.0.0.1:8190'; npx playwright test`, kemudian `-Action down`.- Impor saldo awal (Pemilik): `POST customers/import` dan `POST suppliers/import` (`csv`, `mode` preview/commit, `confirm_token`). Template: `docs/template-data`, penjelasan: `docs/TEMPLATE-DATA.md`.

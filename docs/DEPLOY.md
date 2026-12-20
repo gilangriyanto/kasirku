@@ -92,6 +92,10 @@ Kasir TIDAK boleh dipakai tanpa HTTPS (password dan data transaksi akan terkirim
 5. Cadangan disimpan di `/home/USER/kasirku_data/backups/`. Cadangan harian terlama dihapus otomatis; yang disimpan 14 terakhir.
 6. Cek keesokan harinya: buka KasirKu sebagai Pemilik > **Pengaturan > Cadangan Database**. Harus ada berkas bertanda `harian`.
 
+Ukuran cadangan: sekitar 0,7 MB per 1.000 faktur penjualan (terukur: 50.000 faktur + 150.000 baris item = 36 MB; toko kecil biasanya di bawah 5 MB). Cadangan harian disimpan 14 hari, jadi perkirakan kuota disk = ukuran x 14; kecilkan `--keep=` bila kuota sempit.
+
+Tombol "Buat & Unduh" di Pengaturan membuat cadangan saat itu juga, dengan batas waktu 25 detik (di bawah batas hosting). Untuk database yang sangat besar tombol itu menolak dengan pesan jelas; unduh saja cadangan harian dari cron di daftar yang sama (kolom Unduh).
+
 Cadangan di hosting yang sama TIDAK cukup bila hosting rusak. Biasakan **mengunduh cadangan** (tombol "Buat & Unduh Cadangan Sekarang" di Pengaturan) minimal seminggu sekali dan simpan di flashdisk/Google Drive.
 
 ## 8. Buat akun kasir dan data awal
@@ -99,8 +103,8 @@ Cadangan di hosting yang sama TIDAK cukup bila hosting rusak. Biasakan **mengund
 1. Masuk sebagai Pemilik di `https://domain-anda/login`.
 2. **Pengguna**: tambah setiap kasir (nama, username, password awal). Kasir diminta mengganti password saat login pertama.
 3. **Pengaturan**: lengkapi nama toko, alamat, telepon, footer struk, logo, ukuran kertas, dan aturan kasir.
-4. **Produk > Impor CSV**: unggah CSV produk dari client. Sistem menampilkan pratinjau dan baris yang salah; baca hasilnya sebelum menyimpan. Stok awal tercatat sebagai penyesuaian stok.
-5. **Pelanggan** dan **Supplier**: masukkan data dan saldo bon/hutang awal bila ada.
+4. Beri client template di `docs/template-data/` (penjelasan kolom: `docs/TEMPLATE-DATA.md`). **Produk > Import CSV**: sistem menampilkan pratinjau dan baris yang salah; baca hasilnya sebelum menyimpan. Stok awal tercatat sebagai mutasi "Stok awal" (bukan pembelian, kas tidak berubah).
+5. **Pelanggan > Import CSV** (kolom `bon_awal`, `jatuh_tempo`) dan **Supplier > Import CSV** (kolom `hutang_awal`): saldo awal menjadi faktur terbuka yang dibayar dengan alokasi normal, tanpa memengaruhi laporan penjualan/laba atau kas. Impor hanya sekali per orang.
 6. Ubah PIN Pemilik bila perlu di **Pengaturan > PIN Pemilik**.
 
 ## 9. Cek setelah online
@@ -136,7 +140,7 @@ NAMA-BERKAS adalah nama berkas di `/home/USER/kasirku_data/backups/` (atau path 
 
 **Cara B: lewat cron sementara** bila Terminal tidak ada: buat cron job sekali jalan dengan perintah di atas (pakai `--yes`), tunggu hasilnya, lalu hapus cron itu.
 
-**Cara C: lewat phpMyAdmin**: pilih database > **Import** > pilih berkas `.sql`. Bila database tidak kosong, di tab **Operations** > hapus semua tabel dulu (pilih semua tabel > **Drop**). Batas unggah phpMyAdmin bisa lebih kecil dari ukuran cadangan; gunakan Cara A bila begitu.
+**Cara C: lewat phpMyAdmin**: pilih database > **Import** > pilih berkas `.sql`. Bila database tidak kosong, di tab **Operations** > hapus semua tabel dulu (pilih semua tabel > **Drop**). Cocok untuk cadangan kecil (sampai sekitar 10 MB). Untuk cadangan besar phpMyAdmin tidak andal: terukur pada cadangan 36 MB, impor selesai bersih dalam 46 detik bila batas waktu PHP 120 detik, tetapi pada batas 30 detik (umum di hosting) impor berhenti di tengah (15 dari 28 tabel) dan tombol "lanjutkan" macet. Pada kasus itu pakai **Cara A atau B**, yang tidak dibatasi waktu web, atau minta penyedia hosting menaikkan `max_execution_time` sementara.
 
 Setelah restore: buka aplikasi, login, dan periksa transaksi terakhir. Bila cadangan lebih lama dari kejadian, transaksi di antaranya hilang dan harus dicatat ulang.
 

@@ -24,13 +24,14 @@ foreach (array_slice($argv, 1) as $a) {
         exit(2);
     }
 }
+$t0 = microtime(true);
 try {
     $config = kasirku_load_config();
     $c = $config['db'];
     $pdo = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $c['host'], (int) ($c['port'] ?? 3306), $c['name']), $c['user'], $c['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $dir = Kasirku\DbBackup::dirFromConfig($config);
     $b = Kasirku\DbBackup::create($pdo, $dir, $tag);
-    echo date('Y-m-d H:i:s') . " Cadangan dibuat: {$b['file']} ({$b['bytes']} byte, {$b['tables']} tabel, {$b['rows']} baris)\n";
+    echo date('Y-m-d H:i:s') . " Cadangan dibuat: {$b['file']} ({$b['bytes']} byte, {$b['tables']} tabel, {$b['rows']} baris, " . round(microtime(true) - $t0, 1) . ' dtk, memori puncak ' . round(memory_get_peak_usage(true) / 1048576, 1) . " MB)\n";
     $removed = Kasirku\DbBackup::rotate($dir, $keep, 10);
     if ($removed) {
         echo 'Rotasi: ' . count($removed) . " cadangan lama dihapus.\n";

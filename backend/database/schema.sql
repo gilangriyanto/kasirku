@@ -204,6 +204,7 @@ CREATE TABLE sales (
   voided_by BIGINT UNSIGNED NULL,
   void_reason VARCHAR(255) NULL,
   payment_ref VARCHAR(60) NULL,
+  is_opening TINYINT(1) NOT NULL DEFAULT 0,
   UNIQUE KEY uq_sales_invoice (invoice_no),
   KEY ix_sales_date (sold_at),
   KEY ix_sales_customer (customer_id, method),
@@ -286,6 +287,7 @@ CREATE TABLE purchases (
   returned_total BIGINT NOT NULL DEFAULT 0,
   user_id BIGINT UNSIGNED NOT NULL,
   note VARCHAR(255) NOT NULL DEFAULT '',
+  is_opening TINYINT(1) NOT NULL DEFAULT 0,
   UNIQUE KEY uq_purchases_po (po_no),
   KEY ix_purchases_supplier (supplier_id, status),
   CONSTRAINT fk_purchases_supplier FOREIGN KEY (supplier_id) REFERENCES suppliers (id)
@@ -430,5 +432,6 @@ INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES
   ('004', 'indeks_laporan', '2c82cb5359e715f32ddb766f7ebbe9ea96dfba811c9214bb8eecd3b3dff91529', NOW()),
   ('005', 'tahanan_kedaluwarsa', 'b54c830f4cf25ffc038f6af00173eb4ed3127e9576a435236e944d6d6d44d0ff', NOW()),
   ('006', 'referensi_pembayaran', 'b249318e77ca5865d509b492c80fda4f6f672fa16135bd1abe1200d455531e01', NOW()),
-  ('007', 'riwayat_kasir', '19ba18b234ae4160de0cffe1cef0d9bbabf9db2b7d79b44a88b5b30ee6512cd3', NOW());
+  ('007', 'riwayat_kasir', '19ba18b234ae4160de0cffe1cef0d9bbabf9db2b7d79b44a88b5b30ee6512cd3', NOW()),
+  ('008', 'saldo_awal', 'ba980227807880555ca42f7073ad9cbd7050186ee32e22dbd8a34e147ecf22aa', NOW());
 -- END schema_migrations

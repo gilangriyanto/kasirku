@@ -442,6 +442,9 @@ final class SaleService
             if ($sale['status'] === 'void') {
                 throw new DomainError('Transaksi ini sudah dibatalkan sebelumnya.');
             }
+            if ((int) ($sale['is_opening'] ?? 0) === 1) {
+                throw new DomainError('Ini saldo awal bon dari data lama, bukan penjualan, jadi tidak bisa di-void. Bayar lewat halaman Pelanggan.');
+            }
             $isOwner = ($actor['role'] ?? '') === 'owner';
             $closedShift = false;
             if ($sale['shift_id'] !== null) {

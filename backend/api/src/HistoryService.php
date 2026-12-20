@@ -72,7 +72,7 @@ final class HistoryService
     private static function salesWhere(array $actor, array $q): array
     {
         Permissions::require($actor, 'sale.read');
-        $where = ['1 = 1'];
+        $where = ['s.is_opening = 0']; // saldo awal bon bukan penjualan; tampil di halaman pelanggan
         $args = [];
         if (($actor['role'] ?? '') !== 'owner' && Settings::str('cashier_see_all_history', '0') !== '1') {
             $where[] = 's.cashier_id = ?';

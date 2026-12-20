@@ -6,6 +6,7 @@ import { api, errorMessage } from "@/lib/api";
 import { dateTime, METHOD_LABEL, rupiah } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { Page } from "@/lib/types";
+import { OpeningImportDialog } from "./saldo-awal";
 import { Add, Button, Confirm, Field, Heading, Input, Modal, Select, Status } from "./ui";
 import { useDebounced } from "./kasir/use-debounced";
 import { FormError, PayStatus, ServerTable, toMoney, useWrite } from "./ops/kit";
@@ -92,6 +93,7 @@ function People({ supplier }: { supplier: boolean }) {
   const [active, setActive] = useState("1");
   const [edit, setEdit] = useState<Party | "new" | null>(null);
   const [detail, setDetail] = useState<number | null>(null);
+  const [importing, setImporting] = useState(false);
   const q = useDebounced(term.trim(), 300);
   const query = { q, group, active, page, per_page: PER };
   const list = useQuery({
@@ -129,8 +131,26 @@ function People({ supplier }: { supplier: boolean }) {
             ? "Kelola pemasok, riwayat pembelian, dan hutang toko."
             : "Kenali pelanggan, pantau riwayat belanja dan pembayaran bon."
         }
-        action={(owner || !supplier) && <Add onClick={() => setEdit("new")}>Tambah {name}</Add>}
+        action={
+          (owner || !supplier) && (
+            <>
+              {owner && (
+                <Button variant="outline" onClick={() => setImporting(true)}>
+                  Import CSV
+                </Button>
+              )}
+              <Add onClick={() => setEdit("new")}>Tambah {name}</Add>
+            </>
+          )
+        }
       />
+      {importing && (
+        <OpeningImportDialog
+          supplier={supplier}
+          onClose={() => setImporting(false)}
+          onDone={refresh}
+        />
+      )}
       <ServerTable
         headers={[
           "Nama",

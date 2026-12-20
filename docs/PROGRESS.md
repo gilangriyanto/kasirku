@@ -2,6 +2,24 @@
 
 > Baca file ini dulu di awal setiap sesi.
 
+## Penutup Langkah 4 - data besar, data awal client, rc1
+
+- **e2e penuh mode paket diulang dua kali setelah perbaikan tes pemilihan pelanggan: 62/62 dan 62/62** (mode dev 62/62; 62 = 61 lama + tes `data-awal`).
+- **Backup/restore data besar** (perf.php: 50.000 faktur, 149.862 item, 281.202 baris, 28 tabel; PHP 8.6, `max_execution_time=30`, `memory_limit=128M`; MariaDB 10.11 XAMPP). Alat ukur: `backup.php`/`restore.php` kini mencetak waktu dan memori puncak.
+
+| Jalur | Data | Waktu | Memori puncak | Ukuran | Hasil |
+| --- | --- | --- | --- | --- | --- |
+| Cron `backup.php --tag=harian` | 281.202 baris | 2,2 dtk | 4 MB | 36,2 MB (.sql) | lulus |
+| Tombol web "Buat & Unduh" (POST backups) | 281.206 baris | 2,4 dtk | 2 MB | 36,2 MB | lulus |
+| Unduh web (GET backups/{berkas}, kini streaming `readfile`) | 36,2 MB | 0,1 dtk | 2 MB | isi identik (hash sama) | lulus |
+| Restore CLI `restore.php --yes` (termasuk cadangan pengaman 36 MB) | 281.202 baris, diverifikasi sama | 36,3 dtk | 4 MB | - | lulus (CLI tanpa batas waktu web) |
+| phpMyAdmin 5.2.3 XAMPP bawaan (upload 40M, waktu 120 dtk) | 36,2 MB | 46 dtk | - | - | lulus (281.202 baris sama) |
+| phpMyAdmin dengan batas 30 dtk | 36,2 MB | berhenti di ~25 dtk | - | - | GAGAL: impor parsial (15 dari 28 tabel), "lanjutkan" macet; solusi: pakai `restore.php` (Terminal/cron) |
+
+  Perbaikan: unduhan tidak lagi memuat seluruh berkas ke memori (sebelumnya `file_get_contents` = ukuran berkas di memori; di batas 128 MB akan gagal pada cadangan sekitar 100 MB). Tombol web diberi batas waktu 25 dtk (di bawah `max_execution_time`); bila terlewati, cadangan setengah jadi dihapus dan Pemilik diarahkan ke cadangan harian cron di daftar yang sama (ada tes). Kompresi gzip tidak dibuat: tidak ada jalur yang melewati batas, dan restore lewat phpMyAdmin membutuhkan .sql. Catatan kuota disk: cadangan harian x 14 (36 MB x 14 = 0,5 GB pada data sebesar ini).
+- **Data awal client**: stok awal impor produk = mutasi `initial` (sudah, kini ada tesnya, bukan pembelian). Baru: migrasi `008_saldo_awal` (`is_opening` di `sales` dan `purchases`), `OpeningCsv` (impor CSV dua tahap pelanggan+`bon_awal` dan supplier+`hutang_awal`, endpoint `POST customers/import` dan `suppliers/import`, hanya Pemilik), tombol Import CSV di halaman Pelanggan/Supplier. Saldo awal = faktur terbuka biasa tanpa item/stok/kas, dikecualikan dari laporan penjualan/laba dan riwayat transaksi, ikut laporan hutang-piutang, dibayar dengan alokasi normal, tidak bisa di-void sebagai penjualan, tidak bisa diimpor dua kali per orang. Tes backend (4 baru + 1) dan e2e `data-awal` (mengimpor template apa adanya).
+- **Template client**: `docs/template-data/{produk,pelanggan,supplier}.csv` (BOM UTF-8, pemisah `;`, 3 baris contoh) dan `docs/TEMPLATE-DATA.md`.
+- Keterbatasan: koreksi saldo awal yang salah ketik setelah tersimpan belum punya tombol (hubungi pengembang); jatuh tempo bawaan supplier memakai pengaturan "tempo bon" yang sama.
 ## Langkah 4 - SPA statis dan paket deploy cPanel (menunggu konfirmasi pemilik)
 
 Commit: keputusan void/retur tunai (`881064a`) dan Langkah 4 (commit terakhir). Panduan pasang: `docs/DEPLOY.md`.

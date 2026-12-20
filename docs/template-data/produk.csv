@@ -1,0 +1,4 @@
+﻿kode;barcode;nama;kategori;satuan;harga_jual;harga_beli;desimal;stok_min;stok;harga_bertingkat;satuan_jual;aktif
+KBL-NYM-2X15;;Kabel NYM 2x1,5 mm Eterna;Kabel;meter;7500;5800;ya;100;250;50:7200|100:6900;roll:100;ya
+MCB-16A-1P;8991234567890;MCB 1 Phase 16A;Pengaman;pcs;54000;42500;tidak;5;24;;dus:12;ya
+PKU-BTN-2;;Paku Beton 2 inch;Material;kg;28000;21500;ya;5;12,5;;;ya

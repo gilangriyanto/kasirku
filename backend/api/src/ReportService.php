@@ -132,7 +132,7 @@ final class ReportService
         $pe = self::pexpr('s.sold_at', $fmt);
         foreach (Db::all(
             "SELECT $pe p, COUNT(*) n, COALESCE(SUM(s.total),0) sales, COALESCE(SUM(s.tax),0) tax FROM sales s
-             WHERE s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ? $f GROUP BY p",
+             WHERE s.is_opening = 0 AND s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ? $f GROUP BY p",
             array_merge($range, $fa)
         ) as $r) {
             $put($r['p'], ['n' => $r['n'], 'sales' => $r['sales'], 'tax' => $r['tax']]);
@@ -145,7 +145,7 @@ final class ReportService
                     COALESCE(SUM(ROUND(r.qty * si.unit_cost)),0) cogs,
                     COALESCE(SUM(IF(si.unit_cost = 0, r.refund_amount - $taxRet, 0)),0) unk
              FROM sale_returns r JOIN sales s ON s.id = r.sale_id JOIN sale_items si ON si.id = r.sale_item_id
-             WHERE s.status = 'completed' AND r.created_at >= ? AND r.created_at < ? $f GROUP BY p",
+             WHERE s.is_opening = 0 AND s.status = 'completed' AND r.created_at >= ? AND r.created_at < ? $f GROUP BY p",
             array_merge($range, $fa)
         ) as $r) {
             $put($r['p'], ['returns' => $r['amt'], 'ret_tax' => $r['tax'], 'ret_cogs' => $r['cogs'], 'ret_unk' => $r['unk']]);
@@ -157,7 +157,7 @@ final class ReportService
                 "SELECT $pe p, COALESCE(SUM(ROUND(si.qty * si.unit_cost)),0) cogs,
                         COALESCE(SUM(IF(si.unit_cost = 0, si.paid_line - IF(s.total > 0, ROUND(si.paid_line * s.tax / s.total), 0), 0)),0) unk
                  FROM sales s JOIN sale_items si ON si.sale_id = s.id
-                 WHERE s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ? $f GROUP BY p",
+                 WHERE s.is_opening = 0 AND s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ? $f GROUP BY p",
                 array_merge($range, $fa)
             ) as $r) {
                 $put($r['p'], ['cogs' => $r['cogs'], 'unk' => $r['unk']]);
@@ -168,7 +168,7 @@ final class ReportService
             $pe = self::pexpr('s.sold_at', $fmt);
             foreach (Db::all(
                 "SELECT $pe p, COUNT(*) n, COALESCE(SUM(s.total),0) total FROM sales s
-                 WHERE s.status = 'void' AND s.sold_at >= ? AND s.sold_at < ? $f GROUP BY p",
+                 WHERE s.is_opening = 0 AND s.status = 'void' AND s.sold_at >= ? AND s.sold_at < ? $f GROUP BY p",
                 array_merge($range, $fa)
             ) as $r) {
                 $put($r['p'], ['void_n' => $r['n'], 'void_total' => $r['total']]);
@@ -227,7 +227,7 @@ final class ReportService
             "SELECT si.product_id, MAX(si.product_code) code, MAX(si.product_name) name, SUM(si.qty - si.returned_qty) qty,
                     SUM(si.paid_line - si.refunded_amount) revenue
              FROM sale_items si STRAIGHT_JOIN sales s ON s.id = si.sale_id
-             WHERE si.unit_cost = 0 AND s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ? $f
+             WHERE si.unit_cost = 0 AND s.is_opening = 0 AND s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ? $f
              GROUP BY si.product_id ORDER BY revenue DESC LIMIT 100",
             array_merge([$p['start'], $p['end']], $fa)
         );
@@ -276,7 +276,7 @@ final class ReportService
             "SELECT si.product_id, MAX(si.product_code) code, MAX(si.product_name) name, SUM(si.qty) sold_qty, SUM(si.returned_qty) returned_qty,
                     SUM(si.qty - si.returned_qty) qty, SUM(si.paid_line - si.refunded_amount) revenue
              FROM sales s JOIN sale_items si ON si.sale_id = s.id
-             WHERE s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ? $f
+             WHERE s.is_opening = 0 AND s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ? $f
              GROUP BY si.product_id ORDER BY " . ($by === 'revenue' ? 'revenue' : 'qty') . " DESC, name LIMIT $limit",
             array_merge([$p['start'], $p['end']], $fa)
         );
@@ -302,7 +302,7 @@ final class ReportService
         $map = [];
         foreach (Db::all(
             "SELECT s.cashier_id id, MAX(s.cashier_name) name, COUNT(*) n, COALESCE(SUM(s.total),0) sales FROM sales s
-             WHERE s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ? $f GROUP BY s.cashier_id",
+             WHERE s.is_opening = 0 AND s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ? $f GROUP BY s.cashier_id",
             array_merge([$p['start'], $p['end']], $fa)
         ) as $r) {
             $map[(int) $r['id']] = ['cashier_id' => (int) $r['id'], 'cashier' => $r['name'], 'transactions' => (int) $r['n'], 'sales' => (int) $r['sales'], 'returns' => 0];
@@ -310,7 +310,7 @@ final class ReportService
         foreach (Db::all(
             "SELECT s.cashier_id id, MAX(s.cashier_name) name, COALESCE(SUM(r.refund_amount),0) amt
              FROM sale_returns r JOIN sales s ON s.id = r.sale_id
-             WHERE s.status = 'completed' AND r.created_at >= ? AND r.created_at < ? $f GROUP BY s.cashier_id",
+             WHERE s.is_opening = 0 AND s.status = 'completed' AND r.created_at >= ? AND r.created_at < ? $f GROUP BY s.cashier_id",
             array_merge([$p['start'], $p['end']], $fa)
         ) as $r) {
             $map[(int) $r['id']] ??= ['cashier_id' => (int) $r['id'], 'cashier' => $r['name'], 'transactions' => 0, 'sales' => 0, 'returns' => 0];

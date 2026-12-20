@@ -61,8 +61,9 @@ final class DbBackup
      * @return array{file:string,path:string,bytes:int,tables:int,rows:int}
      * @throws \RuntimeException bila gagal (berkas parsial dihapus)
      */
-    public static function create(\PDO $pdo, string $dir, string $tag = 'manual'): array
+    public static function create(\PDO $pdo, string $dir, string $tag = 'manual', ?float $maxSeconds = null): array
     {
+        $started = microtime(true);
         self::prepareDir($dir);
         $dbName = (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
         $file = sprintf('kasirku-%s-%s-%s.sql', date('Ymd-His'), preg_replace('/[^a-z0-9]/', '', strtolower($tag)) ?: 'manual', bin2hex(random_bytes(8)));
@@ -72,7 +73,9 @@ final class DbBackup
             throw new \RuntimeException('Berkas cadangan tidak bisa dibuat di ' . $dir);
         }
         @chmod($path, 0600);
-        @set_time_limit(0);
+        if ($maxSeconds === null) {
+            @set_time_limit(0);
+        }
         $buffered = $pdo->getAttribute(\PDO::MYSQL_ATTR_USE_BUFFERED_QUERY);
         $tables = 0;
         $rows = 0;
@@ -86,6 +89,9 @@ final class DbBackup
             $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
             $list = $pdo->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")->fetchAll(\PDO::FETCH_NUM);
             foreach ($list as [$table]) {
+                if ($maxSeconds !== null && microtime(true) - $started > $maxSeconds) {
+                    throw new BackupTooSlow('Pencadangan melewati batas waktu ' . (int) $maxSeconds . ' detik.');
+                }
                 $q = '`' . str_replace('`', '``', (string) $table) . '`';
                 $create = $pdo->query("SHOW CREATE TABLE $q")->fetch(\PDO::FETCH_NUM)[1];
                 $w("DROP TABLE IF EXISTS $q;\n$create;\n\n");
@@ -116,6 +122,9 @@ final class DbBackup
                     $written++;
                     if (count($batch) >= self::CHUNK) {
                         $flush();
+                        if ($maxSeconds !== null && microtime(true) - $started > $maxSeconds) {
+                            throw new BackupTooSlow('Pencadangan melewati batas waktu ' . (int) $maxSeconds . ' detik.');
+                        }
                     }
                 }
                 $st->closeCursor();
@@ -217,4 +226,9 @@ final class DbBackup
             throw new \RuntimeException('Verifikasi cadangan gagal: penanda akhir berkas tidak ditemukan.');
         }
     }
+}
+
+/** Pencadangan lewat web terlalu lama untuk batas waktu hosting (gunakan cron). */
+final class BackupTooSlow extends \RuntimeException
+{
 }

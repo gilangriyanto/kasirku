@@ -112,11 +112,17 @@ final class SystemService
     }
 
     /** Buat cadangan sekarang (untuk diunduh sebagai salinan di luar hosting). */
-    public static function backupCreate(array $actor, array $cfg): array
+    public static function backupCreate(array $actor, array $cfg, ?float $maxSeconds = null): array
     {
         self::requireOwner($actor, 'membuat cadangan database');
         try {
-            $b = DbBackup::create(Db::pdo(), DbBackup::dirFromConfig($cfg), 'manual');
+            // Batas waktu web: di bawah batas hosting (max_execution_time) dan server web; lewat itu = pakai cadangan harian dari cron.
+            $limit = (int) ini_get('max_execution_time');
+            $maxSeconds ??= $limit > 0 ? max(3.0, min(25.0, $limit - 5.0)) : 25.0;
+            $b = DbBackup::create(Db::pdo(), DbBackup::dirFromConfig($cfg), 'manual', $maxSeconds);
+        } catch (BackupTooSlow $e) {
+            Audit::log($actor, 'db_backup_failed', 'system', '', null, ['error' => 'terlalu lambat untuk web']);
+            throw new DomainError('Database sudah terlalu besar untuk dicadangkan lewat tombol dalam batas waktu hosting. Unduh cadangan harian otomatis (dibuat oleh cron) dari daftar di bawah. Pastikan cron cadangan terpasang.');
         } catch (\Throwable $e) {
             Audit::log($actor, 'db_backup_failed', 'system', '', null, ['error' => mb_substr($e->getMessage(), 0, 300)]);
             throw new DomainError('Cadangan GAGAL dibuat: ' . $e->getMessage());
@@ -134,7 +140,7 @@ final class SystemService
             throw new DomainError('Cadangan tidak ditemukan.');
         }
         Audit::log($actor, 'db_backup_download', 'system', '', null, ['file' => $file]);
-        return new RawResponse('application/sql; charset=utf-8', $file, (string) file_get_contents($dir . '/' . $file));
+        return new RawResponse('application/sql; charset=utf-8', $file, '', $dir . '/' . $file);
     }
 
     private static function requireOwner(array $actor, string $what = 'memperbarui database'): void

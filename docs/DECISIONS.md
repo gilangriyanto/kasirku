@@ -133,3 +133,7 @@ Diukur dengan `backend/tests/perf.php`: 50.000 faktur setahun (~150.000 item, 4.
 - Pemulihan menimpa SEMUA tabel dan selalu membuat cadangan pengaman `sebelum-restore` lebih dulu.
 - Instalasi memakai kunci acak per paket (`kunci-instalasi.txt`) agar orang lain tidak bisa memasang lebih dulu di domain yang baru diunggah.
 - Alat pengaturan ulang akun (`make-owner.php`) sengaja tidak ikut paket.
+## Penutup Langkah 4: data awal dan cadangan besar (Desember 2026)
+- Saldo awal bon/hutang masuk sebagai faktur terbuka bertanda `is_opening` (nomor `SAB-`/`SAH-`), keputusan pemilik: dibayar dengan alokasi normal dan tidak memengaruhi laporan penjualan/laba atau kas. Tempo bawaan bila kosong = pengaturan `bon_due_days`. Impor kedua untuk orang yang sama ditolak (mencegah saldo ganda).
+- Tombol cadangan web memakai batas 25 detik (atau `max_execution_time` - 5 bila lebih kecil, minimal 3 detik); lewat itu ditolak dengan arahan memakai cadangan cron. Ini batas teknis, bukan aturan bisnis.
+- Restore data besar disarankan lewat `restore.php`, bukan phpMyAdmin (lihat PROGRESS).

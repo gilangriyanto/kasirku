@@ -2522,11 +2522,17 @@ t('Cadangan dari web: hanya Pemilik; unduhan tervalidasi, tercatat di audit', fu
     $b = SystemService::backupCreate($o, $cfg);
     eq(count(SystemService::backupList($o, $cfg)['items']), 1, 'tercantum');
     $raw = SystemService::backupDownload($o, $cfg, $b['file']);
-    eq([$raw->filename, str_contains($raw->body, DbBackup::END_MARK)], [$b['file'], true], 'unduhan berisi cadangan utuh');
+    eq([$raw->filename, $raw->body, str_contains((string) file_get_contents((string) $raw->path), DbBackup::END_MARK)], [$b['file'], '', true], 'unduhan = berkas cadangan utuh (dikirim bertahap, bukan dimuat ke memori)');
     throws(DomainError::class, fn() => SystemService::backupDownload($o, $cfg, '../config.php'), 'tidak ditemukan');
     throws(DomainError::class, fn() => SystemService::backupDownload($o, $cfg, 'kasirku-20200101-000000-x-' . str_repeat('0', 16) . '.sql'), 'tidak ditemukan');
     throws(ForbiddenError::class, fn() => SystemService::backupDownload($c, $cfg, $b['file']), 'Pemilik');
     eq([count(audits('db_backup_manual')), count(audits('db_backup_download'))], [1, 1], 'audit');
+    // database terlalu besar untuk batas waktu web: ditolak jelas, tanpa berkas setengah jadi, menunjuk ke cadangan cron
+    $before = array_column(DbBackup::list($dir), 'file');
+    throws(DomainError::class, fn() => SystemService::backupCreate($o, $cfg, -1.0), 'terlalu besar');
+    eq(array_column(DbBackup::list($dir), 'file'), $before, 'tidak ada berkas parsial');
+    eq(count(glob($dir . '/*.sql')), count($before), 'tidak ada sisa .sql di folder');
+    eq(count(audits('db_backup_failed')), 1, 'kegagalan tercatat');
     rmTree($dir);
 });
 
@@ -2894,6 +2900,127 @@ t('Riwayat: pembelian, hutang supplier, kas, mutasi stok, dan opname hanya untuk
     }
 });
 
+// ---------- Data awal client: saldo awal bon/hutang dan stok awal (Langkah 4 penutup) ----------
+
+use Kasirku\OpeningCsv;
+
+t('Stok awal dari impor produk tercatat sebagai mutasi "initial", bukan pembelian, dan tidak menyentuh kas', function () {
+    [$o] = fixtures();
+    $cash = count_of('cash_entries');
+    $po = count_of('purchases');
+    $csv = "kode;nama;satuan;harga_jual;harga_beli;stok\nSA-1;Kabel Awal;meter;5000;3000;75\n";
+    $p = ProductCsv::import($o, $csv, false, false, null);
+    ProductCsv::import($o, $csv, true, false, $p['confirm_token']);
+    $id = (int) Db::one("SELECT id FROM products WHERE code = 'SA-1'")['id'];
+    $mv = Db::all('SELECT type, qty, ref_type, note FROM stock_movements WHERE product_id = ?', [$id]);
+    eq([count($mv), $mv[0]['type'], $mv[0]['qty'], $mv[0]['note']], [1, 'initial', '75.000', 'Stok awal'], 'satu mutasi stok awal');
+    eq([count_of('purchases'), count_of('cash_entries')], [$po, $cash], 'bukan pembelian, kas tidak berubah');
+});
+
+t('Saldo awal bon pelanggan: pratinjau tidak menyimpan; faktur terbuka tanpa efek ke penjualan/laba/kas; dibayar dengan alokasi normal', function () {
+    [$o, $c] = fixtures();
+    $csv = "nama;telepon;alamat;grup_harga;batas_bon;bon_awal;tanggal_bon;jatuh_tempo\n"
+        . "Pak Anwar;0812-111-222;Jl. Mawar 1;teknisi;5000000;1500000;01/12/2026;31/12/2026\n"
+        . "Bu Lestari;;;;;0;;\n"
+        . "Budi;;;;;400000;2026-11-20;\n"; // Budi sudah ada (fixture) -> hanya bon awal ditambahkan
+    $cust0 = count_of('customers');
+    $sales0 = count_of('sales');
+    $cash0 = count_of('cash_entries');
+    $audit0 = count_of('audit_log');
+    $rep0 = ReportService::run($o, 'sales', ['from' => '2026-01-01', 'to' => '2026-12-31'])['totals'];
+    $hist0 = HistoryService::sales($o, [])['summary'];
+    $debt0 = ReportService::run($o, 'debts', [])['receivable_total'];
+
+    $p = OpeningCsv::import($o, 'customers', $csv, false, null);
+    eq([$p['valid'], $p['creates'], $p['existing'], $p['opening_count'], $p['opening_total'], count($p['errors'])], [3, 2, 1, 2, 1900000, 0], 'pratinjau');
+    eq([count_of('customers'), count_of('sales'), count_of('audit_log')], [$cust0, $sales0, $audit0], 'pratinjau tidak mengubah database');
+    throws(DomainError::class, fn() => OpeningCsv::import($o, 'customers', $csv, true, 'tokensalah'), 'pratinjau ulang');
+    throws(ForbiddenError::class, fn() => OpeningCsv::import($c, 'customers', $csv, false, null));
+
+    $r = OpeningCsv::import($o, 'customers', $csv, true, $p['confirm_token']);
+    eq($r['committed'], true, 'tersimpan');
+    eq([count_of('customers'), count_of('sales')], [$cust0 + 2, $sales0 + 2], 'pelanggan baru + 2 faktur saldo awal');
+    $anwar = (int) Db::one("SELECT id FROM customers WHERE name = 'Pak Anwar'")['id'];
+    $a = Db::one('SELECT * FROM customers WHERE id = ?', [$anwar]);
+    eq([$a['price_group'], (int) $a['credit_limit']], ['teknisi', 5000000], 'data pelanggan');
+    eq(DebtService::customerBalance($anwar), 1500000, 'saldo bon dari faktur terbuka');
+    $inv = Db::one('SELECT * FROM sales WHERE customer_id = ?', [$anwar]);
+    eq([$inv['method'], $inv['status'], (int) $inv['is_opening'], $inv['due_date'], substr($inv['sold_at'], 0, 10), $inv['shift_id']], ['bon', 'completed', 1, '2026-12-31', '2026-12-01', null], 'faktur saldo awal');
+    eq((int) Db::one('SELECT COUNT(*) c FROM sale_items WHERE sale_id = ?', [$inv['id']])['c'], 0, 'tanpa item (tanpa efek stok)');
+    $budi = Db::one("SELECT id FROM customers WHERE name = 'Budi'");
+    eq(Db::one('SELECT due_date FROM sales WHERE customer_id = ? AND is_opening = 1', [$budi['id']])['due_date'], '2026-12-20', 'jatuh tempo kosong = tanggal + tempo bon (30 hari)');
+
+    // tidak memengaruhi penjualan/laba/kas
+    eq(ReportService::run($o, 'sales', ['from' => '2026-01-01', 'to' => '2026-12-31'])['totals'], $rep0, 'laporan penjualan tidak berubah');
+    eq(HistoryService::sales($o, [])['summary'], $hist0, 'riwayat transaksi tidak memuat saldo awal');
+    eq(count_of('cash_entries'), $cash0, 'kas tidak berubah');
+    eq(ReportService::run($o, 'debts', [])['receivable_total'], $debt0 + 1900000, 'laporan piutang memuatnya');
+    eq(count(audits('customer_opening_import')), 1, 'impor tercatat');
+
+    // tidak bisa digandakan dan tidak bisa di-void sebagai penjualan
+    $again = OpeningCsv::import($o, 'customers', "nama;bon_awal\nPak Anwar;100000\n", false, null);
+    eq(str_contains($again['errors'][0]['reason'], 'sudah punya saldo awal'), true, 'impor kedua ditolak');
+    throws(DomainError::class, fn() => SaleService::void($o, (int) $inv['id'], 'salah input'), 'saldo awal');
+
+    // dibayar normal: faktur tertua dulu, kas hanya mencatat pembayarannya
+    $pay = DebtService::payCustomer($o, $anwar, 600000, 'cash');
+    eq([$pay['balance'], $pay['allocations'][0]['amount']], [900000, 600000], 'alokasi normal');
+    eq(count_of('cash_entries'), $cash0 + 1, 'kas bertambah hanya karena pembayaran');
+    eq((int) Db::one('SELECT paid_total FROM sales WHERE id = ?', [$inv['id']])['paid_total'], 600000, 'faktur terbayar sebagian');
+    eq(ReportService::run($o, 'sales', ['from' => '2026-01-01', 'to' => '2026-12-31'])['totals'], $rep0, 'pembayaran bon awal bukan penjualan');
+    DebtService::payCustomer($o, $anwar, 900000, 'transfer');
+    eq(DebtService::customerBalance($anwar), 0, 'lunas');
+});
+
+t('Saldo awal hutang supplier: faktur tempo terbuka, dibayar alokasi jatuh tempo terdekat, tidak masuk stok/kas/pembelian laporan', function () {
+    [$o, $c] = fixtures();
+    $csv = "nama;telepon;alamat;hutang_awal;tanggal_hutang;jatuh_tempo\n"
+        . "PT Kabel Jaya;021-555;Jakarta;2500000;15/11/2026;15/01/2027\n"
+        . "CV Lampu Terang;;;800000;;\n";
+    $cash0 = count_of('cash_entries');
+    $stock0 = count_of('stock_movements');
+    $pay0 = DebtService::supplierBalance(1);
+    $p = OpeningCsv::import($o, 'suppliers', $csv, false, null);
+    eq([$p['creates'], $p['opening_count'], $p['opening_total']], [2, 2, 3300000], 'pratinjau');
+    OpeningCsv::import($o, 'suppliers', $csv, true, $p['confirm_token']);
+    $kj = (int) Db::one("SELECT id FROM suppliers WHERE name = 'PT Kabel Jaya'")['id'];
+    eq(DebtService::supplierBalance($kj), 2500000, 'saldo hutang dari faktur terbuka');
+    $po = Db::one('SELECT * FROM purchases WHERE supplier_id = ?', [$kj]);
+    eq([$po['status'], (int) $po['is_opening'], $po['due_date'], $po['pay_method']], ['tempo', 1, '2027-01-15', null], 'faktur hutang awal');
+    eq([count_of('cash_entries'), count_of('stock_movements')], [$cash0, $stock0], 'kas dan stok tidak berubah');
+    eq(ReportService::run($o, 'debts', [])['payable_total'], $pay0 + 3300000, 'laporan hutang memuatnya');
+    $r = DebtService::paySupplier($o, $kj, 1000000, 'cash');
+    eq($r['balance'], 1500000, 'dibayar sebagian lewat alokasi normal');
+    eq(count_of('cash_entries'), $cash0 + 1, 'kas hanya mencatat pembayaran');
+    throws(ForbiddenError::class, fn() => OpeningCsv::import($c, 'suppliers', $csv, false, null));
+});
+
+t('Saldo awal CSV: baris salah dilaporkan dengan alasan dan tidak ada yang tersimpan; format tanggal Excel Indonesia', function () {
+    [$o] = fixtures();
+    $csv = "nama;bon_awal;tanggal_bon;jatuh_tempo;grup_harga\n"
+        . "Valid Satu;100000;01/12/2026;31/12/2026;umum\n"
+        . "Format Titik;1.500.000;;;\n"
+        . "Tanggal Salah;100000;31/02/2026;;\n"
+        . "Masa Depan;100000;01/01/2099;;\n"
+        . "Tempo Mundur;100000;10/12/2026;01/12/2026;\n"
+        . "Grup Aneh;100000;;;vip\n"
+        . "Valid Satu;50000;;;\n";
+    $before = [count_of('customers'), count_of('sales')];
+    $p = OpeningCsv::import($o, 'customers', $csv, false, null);
+    $by = array_column($p['errors'], 'reason', 'row');
+    eq(array_keys($by), [3, 4, 5, 6, 7, 8], 'baris bermasalah');
+    eq(str_contains($by[3], 'tanpa titik'), true, 'alasan format angka');
+    eq(str_contains($by[4], 'tidak ada di kalender'), true, 'alasan tanggal');
+    eq(str_contains($by[5], 'masa depan'), true, 'alasan masa depan');
+    eq(str_contains($by[6], 'sebelum'), true, 'alasan jatuh tempo');
+    eq(str_contains($by[7], 'Grup harga'), true, 'alasan grup');
+    eq(str_contains($by[8], 'muncul lagi'), true, 'alasan nama kembar');
+    eq($p['confirm_token'], null, 'tidak ada token bila ada kesalahan');
+    throws(DomainError::class, fn() => OpeningCsv::import($o, 'customers', $csv, true, 'x'), '');
+    eq([count_of('customers'), count_of('sales')], $before, 'tidak ada yang tersimpan');
+    throws(DomainError::class, fn() => OpeningCsv::import($o, 'customers', "alamat\nx\n", false, null), 'wajib');
+    throws(DomainError::class, fn() => OpeningCsv::import($o, 'customers', "nama;hutang_awal\nx;1\n", false, null), 'tidak dikenal');
+});
 foreach ($tests as $name => $fn) {
     if ((getenv('KASIRKU_ONLY') ?: '') !== '' && stripos($name, (string) getenv('KASIRKU_ONLY')) === false) {
         continue; // jalankan sebagian tes: KASIRKU_ONLY=kata (hanya untuk pengembangan)
