@@ -14,6 +14,7 @@ import {
   Clock3,
   ChartNoAxesCombined,
   UserRoundCog,
+  ScrollText,
   Settings2,
   ChevronLeft,
   ChevronRight,
@@ -49,6 +50,7 @@ export const menu = [
   { label: "Laporan", path: "/laporan", icon: ChartNoAxesCombined, group: "KEUANGAN" },
   { label: "Pengguna", path: "/pengguna", icon: UserRoundCog, group: "PENGATURAN" },
   { label: "Pengaturan", path: "/pengaturan", icon: Settings2, group: "PENGATURAN" },
+  { label: "Audit Log", path: "/audit", icon: ScrollText, group: "PENGATURAN" },
   { label: "Pembaruan Database", path: "/pembaruan", icon: DatabaseBackup, group: "PENGATURAN" },
 ] as const;
 
