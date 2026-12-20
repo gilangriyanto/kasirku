@@ -32,6 +32,7 @@ INSERT INTO settings (k, v) VALUES
   ('bon_overdue_policy', 'warn'),
   ('held_expire_days', '7'),
   ('require_transfer_ref', '1'),
+  ('cashier_see_all_history', '0'),
   ('maintenance_at', '2000-01-01 00:00:00');
 
 CREATE TABLE users (
@@ -428,5 +429,6 @@ INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES
   ('003', 'satuan_beli', '3a59d84c3ddc94df8f516aa462e477c1003166782136048b8d44308c788a0783', NOW()),
   ('004', 'indeks_laporan', '2c82cb5359e715f32ddb766f7ebbe9ea96dfba811c9214bb8eecd3b3dff91529', NOW()),
   ('005', 'tahanan_kedaluwarsa', 'b54c830f4cf25ffc038f6af00173eb4ed3127e9576a435236e944d6d6d44d0ff', NOW()),
-  ('006', 'referensi_pembayaran', 'b249318e77ca5865d509b492c80fda4f6f672fa16135bd1abe1200d455531e01', NOW());
+  ('006', 'referensi_pembayaran', 'b249318e77ca5865d509b492c80fda4f6f672fa16135bd1abe1200d455531e01', NOW()),
+  ('007', 'riwayat_kasir', '19ba18b234ae4160de0cffe1cef0d9bbabf9db2b7d79b44a88b5b30ee6512cd3', NOW());
 -- END schema_migrations

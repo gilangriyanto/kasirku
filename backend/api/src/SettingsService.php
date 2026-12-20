@@ -7,7 +7,7 @@ namespace Kasirku;
 final class SettingsService
 {
     private const TEXT = ['store_name' => 100, 'address' => 255, 'phone' => 40, 'footer' => 255, 'logo' => 300000];
-    private const BOOL = ['show_logo', 'tax_enabled', 'require_shift', 'cashier_add_customer', 'require_transfer_ref'];
+    private const BOOL = ['show_logo', 'tax_enabled', 'require_shift', 'cashier_add_customer', 'require_transfer_ref', 'cashier_see_all_history'];
     private const MODE = ['cashier_return', 'cashier_void'];
 
     /** Logo disimpan sebagai data URL gambar raster (bukan SVG, supaya tidak bisa membawa skrip), maksimal 200 KB. */

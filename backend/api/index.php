@@ -4,6 +4,7 @@ declare(strict_types=1);
 use Kasirku\AuditService;
 use Kasirku\Auth;
 use Kasirku\HeldCartService;
+use Kasirku\HistoryService;
 use Kasirku\ReportService;
 use Kasirku\AuthError;
 use Kasirku\CashService;
@@ -143,12 +144,14 @@ try {
         ['GET', '#^customers$#', fn($u, $p, $b, $q) => MasterService::listParty($u, 'customers', $q)],
         ['POST', '#^customers$#', fn($u, $p, $b) => MasterService::createParty($u, 'customers', $b)],
         ['GET', '#^customers/(\d+)$#', fn($u, $p) => MasterService::getParty($u, 'customers', (int) $p[0])],
+        ['GET', '#^customers/(\d+)/invoices$#', fn($u, $p) => HistoryService::customerInvoices($u, (int) $p[0])],
         ['POST', '#^customers/(\d+)$#', fn($u, $p, $b) => MasterService::updateParty($u, 'customers', (int) $p[0], $b)],
         ['POST', '#^customers/(\d+)/active$#', fn($u, $p, $b) => MasterService::setActiveParty($u, 'customers', (int) $p[0], (bool) ($b['active'] ?? false))],
         ['POST', '#^customers/(\d+)/delete$#', fn($u, $p) => MasterService::deleteParty($u, 'customers', (int) $p[0])],
         ['GET', '#^suppliers$#', fn($u, $p, $b, $q) => MasterService::listParty($u, 'suppliers', $q)],
         ['POST', '#^suppliers$#', fn($u, $p, $b) => MasterService::createParty($u, 'suppliers', $b)],
         ['GET', '#^suppliers/(\d+)$#', fn($u, $p) => MasterService::getParty($u, 'suppliers', (int) $p[0])],
+        ['GET', '#^suppliers/(\d+)/invoices$#', fn($u, $p) => HistoryService::supplierInvoices($u, (int) $p[0])],
         ['POST', '#^suppliers/(\d+)$#', fn($u, $p, $b) => MasterService::updateParty($u, 'suppliers', (int) $p[0], $b)],
         ['POST', '#^suppliers/(\d+)/active$#', fn($u, $p, $b) => MasterService::setActiveParty($u, 'suppliers', (int) $p[0], (bool) ($b['active'] ?? false))],
         ['POST', '#^suppliers/(\d+)/delete$#', fn($u, $p) => MasterService::deleteParty($u, 'suppliers', (int) $p[0])],
@@ -165,10 +168,8 @@ try {
 
         ['POST', '#^sales$#', fn($u, $p, $b) => SaleService::checkout($u, $b)],
         ['POST', '#^sales/quote$#', null],
-        ['GET', '#^sales/(\d+)$#', function ($u, $p) {
-            Permissions::require($u, 'sale.read');
-            return SaleService::get((int) $p[0]) ?? throw new DomainError('Transaksi tidak ditemukan.');
-        }],
+        ['GET', '#^sales$#', fn($u, $p, $b, $q) => ($q['format'] ?? '') === 'csv' ? HistoryService::salesCsv($u, $q) : HistoryService::sales($u, $q)],
+        ['GET', '#^sales/(\d+)$#', fn($u, $p) => HistoryService::sale($u, (int) $p[0])],
         ['POST', '#^sales/(\d+)/void$#', fn($u, $p, $b) => SaleService::void($u, (int) $p[0], (string) ($b['reason'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null)],
         ['POST', '#^sales/items/(\d+)/return$#', fn($u, $p, $b) => SaleService::returnItem($u, (int) $p[0], $b['qty'] ?? null, (string) ($b['note'] ?? ''), isset($b['owner_pin']) ? (string) $b['owner_pin'] : null)],
 
@@ -187,9 +188,14 @@ try {
         ['GET', '#^audit$#', fn($u, $p, $b, $q) => AuditService::list($u, $q)],
         ['GET', '#^audit/actions$#', fn($u) => AuditService::actions($u)],
 
+        ['GET', '#^purchases$#', fn($u, $p, $b, $q) => HistoryService::purchases($u, $q)],
+        ['GET', '#^purchases/(\d+)$#', fn($u, $p) => HistoryService::purchase($u, (int) $p[0])],
         ['POST', '#^purchases$#', fn($u, $p, $b) => PurchaseService::create($u, $b)],
         ['POST', '#^purchases/items/(\d+)/return$#', fn($u, $p, $b) => PurchaseService::returnItem($u, (int) $p[0], $b['qty'] ?? null, ($b['unit'] ?? null) === 'buy')],
 
+        ['GET', '#^stock/movements$#', fn($u, $p, $b, $q) => HistoryService::stockMovements($u, $q)],
+        ['GET', '#^stock/counts$#', fn($u) => HistoryService::stockCounts($u)],
+        ['GET', '#^stock/counts/(\d+)$#', fn($u, $p) => HistoryService::stockCount($u, (int) $p[0])],
         ['POST', '#^stock/adjust$#', fn($u, $p, $b) => StockService::adjust($u, (int) ($b['product_id'] ?? 0), $b['qty'] ?? null, (string) ($b['reason'] ?? ''))],
         ['POST', '#^stock/counts$#', fn($u) => StockService::createCount($u)],
         ['POST', '#^stock/counts/(\d+)/save$#', fn($u, $p, $b) => StockService::saveCount($u, (int) $p[0], (array) ($b['rows'] ?? []), (bool) ($b['final'] ?? false))],
@@ -197,6 +203,7 @@ try {
         ['POST', '#^debts/customers/(\d+)/pay$#', fn($u, $p, $b) => DebtService::payCustomer($u, (int) $p[0], $b['amount'] ?? null, (string) ($b['method'] ?? 'cash'))],
         ['POST', '#^debts/suppliers/(\d+)/pay$#', fn($u, $p, $b) => DebtService::paySupplier($u, (int) $p[0], $b['amount'] ?? null, (string) ($b['method'] ?? 'cash'))],
 
+        ['GET', '#^cash$#', fn($u, $p, $b, $q) => HistoryService::cash($u, $q)],
         ['POST', '#^cash$#', fn($u, $p, $b) => ['id' => CashService::manual($u, (string) ($b['direction'] ?? ''), (string) ($b['category'] ?? ''), (string) ($b['note'] ?? ''), $b['amount'] ?? null)]],
         ['POST', '#^cash/(\d+)/reverse$#', fn($u, $p, $b) => ['id' => CashService::reverse($u, (int) $p[0], (string) ($b['reason'] ?? ''))]],
     ];

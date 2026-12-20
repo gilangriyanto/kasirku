@@ -14,6 +14,9 @@ use Kasirku\DebtService;
 use Kasirku\DomainError;
 use Kasirku\ForbiddenError;
 use Kasirku\HeldCartService;
+use Kasirku\HistoryService;
+use Kasirku\SettingsService;
+use Kasirku\Clock;
 use Kasirku\ReportService;
 use Kasirku\Csv;
 use Kasirku\AuditService;
@@ -2430,6 +2433,132 @@ t('seed-dev.php menolak database non-lokal atau bernama bukan _dev/_test (tanpa 
     }
     @unlink($cfg);
     @rmdir($dir);
+});
+
+t('Riwayat: daftar transaksi dengan filter, ruang lingkup kasir, ringkasan, CSV, dan detail', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $s1 = SaleService::checkout($c, ['method' => 'cash', 'received' => 100000, 'items' => [item(2, 2)]]);
+    $s2 = SaleService::checkout($o, ['method' => 'qris', 'items' => [item(1, '2.5')]]);
+    $s3 = SaleService::checkout($c, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 1)]]);
+    SaleService::void($o, (int) $s2['id'], 'salah input');
+    $own = HistoryService::sales($c, []);
+    eq($own['total'], 2, 'kasir hanya melihat transaksinya sendiri');
+    $all = HistoryService::sales($o, []);
+    eq($all['total'], 3, 'Pemilik melihat semua');
+    eq($all['summary']['completed'], 2, 'jumlah selesai');
+    eq($all['summary']['voided'], 1, 'jumlah batal');
+    eq($all['summary']['gross'], (int) $s1['total'] + (int) $s3['total'], 'bruto tidak menghitung transaksi void');
+    eq(HistoryService::sales($o, ['method' => 'bon'])['total'], 1, 'filter metode');
+    eq(HistoryService::sales($o, ['status' => 'void'])['items'][0]['pay_status'], 'void', 'status void');
+    eq(HistoryService::sales($o, ['cashier_id' => 2])['total'], 2, 'filter kasir');
+    eq(HistoryService::sales($o, ['q' => 'Budi'])['total'], 1, 'cari nama pelanggan');
+    eq(HistoryService::sales($o, ['from' => Clock::today(), 'to' => Clock::today()])['total'], 3, 'filter tanggal hari ini');
+    eq(HistoryService::sales($o, ['from' => '2000-01-01', 'to' => '2000-01-02'])['total'], 0, 'filter tanggal lampau');
+    throws(DomainError::class, fn() => HistoryService::sales($o, ['from' => '2026-13-40']), 'tidak valid');
+    throws(DomainError::class, fn() => HistoryService::sales($o, ['from' => '2026-02-02', 'to' => '2026-01-01']), 'tidak boleh setelah');
+    throws(DomainError::class, fn() => HistoryService::sales($o, ['method' => 'kartu']), 'tidak valid');
+    // kasir tidak bisa membuka transaksi kasir lain, kecuali Pemilik mengizinkan lewat pengaturan
+    throws(ForbiddenError::class, fn() => HistoryService::sale($c, (int) $s2['id']), 'sendiri');
+    $d = HistoryService::sale($o, (int) $s2['id']);
+    eq($d['status'], 'void', 'detail void');
+    eq($d['void_reason'], 'salah input', 'alasan void');
+    eq($d['voided_by_name'], 'Pemilik', 'pembatal');
+    SettingsService::update($o, ['cashier_see_all_history' => '1']);
+    eq(HistoryService::sales($c, [])['total'], 3, 'pengaturan membuka riwayat semua');
+    eq(HistoryService::sale($c, (int) $s2['id'])['invoice_no'], $s2['invoice_no'], 'detail transaksi kasir lain setelah diizinkan');
+    // retur sebagian muncul di detail
+    $item1 = Db::one('SELECT id FROM sale_items WHERE sale_id = ? LIMIT 1', [$s1['id']]);
+    SaleService::returnItem($o, (int) $item1['id'], 1, 'rusak');
+    $d1 = HistoryService::sale($o, (int) $s1['id']);
+    eq(count($d1['returns']), 1, 'retur tampil');
+    eq($d1['returns'][0]['qty'], '1.000', 'jumlah retur');
+    eq(HistoryService::sales($o, [])['summary']['returned'], (int) $d1['returned_total'], 'ringkasan retur');
+    // CSV: hanya Pemilik
+    throws(ForbiddenError::class, fn() => HistoryService::salesCsv($c, []));
+    $csv = HistoryService::salesCsv($o, []);
+    eq(str_starts_with($csv->body, Csv::BOM), true, 'BOM');
+    eq(str_contains($csv->body, $s1['invoice_no']), true, 'faktur ada di CSV');
+    eq(str_contains($csv->body, 'salah input'), true, 'alasan batal ada di CSV');
+    eq(str_contains($csv->filename, 'riwayat-transaksi'), true, 'nama file');
+});
+
+t('Riwayat: faktur bon pelanggan, status jatuh tempo benar, pelanggan baru tidak lewat tempo', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $new = MasterService::createParty($o, 'customers', ['name' => 'Baru']);
+    $inv = HistoryService::customerInvoices($o, (int) $new['id']);
+    eq($inv['invoices'], [], 'pelanggan baru tanpa faktur');
+    eq($inv['overdue_count'], 0, 'tidak lewat tempo');
+    eq($inv['customer']['balance'], 0, 'saldo nol');
+    $s = SaleService::checkout($c, ['method' => 'bon', 'customer_id' => 1, 'items' => [item(2, 2)]]);
+    $inv = HistoryService::customerInvoices($c, 1);
+    eq($inv['invoices'][0]['pay_status'], 'belum', 'faktur baru belum dibayar, belum lewat tempo');
+    eq($inv['invoices'][0]['due_date'] > Clock::today(), true, 'jatuh tempo di masa depan');
+    DebtService::payCustomer($c, 1, 10000);
+    eq(HistoryService::customerInvoices($c, 1)['invoices'][0]['pay_status'], 'sebagian', 'dibayar sebagian');
+    eq(count(HistoryService::customerInvoices($c, 1)['payments']), 1, 'riwayat pembayaran');
+    Db::run('UPDATE sales SET due_date = ? WHERE id = ?', [date('Y-m-d', strtotime('-3 days')), $s['id']]);
+    $inv = HistoryService::customerInvoices($c, 1);
+    eq($inv['invoices'][0]['pay_status'], 'lewat_tempo', 'lewat tempo setelah tanggal terlewat');
+    eq($inv['overdue_count'], 1, 'jumlah lewat tempo');
+    eq($inv['overdue_amount'], (int) $s['total'] - 10000, 'nilai lewat tempo = sisa');
+    DebtService::payCustomer($c, 1, (int) $s['total'] - 10000);
+    eq(HistoryService::customerInvoices($c, 1)['invoices'][0]['pay_status'], 'lunas', 'lunas tidak lagi lewat tempo');
+});
+
+t('Riwayat: pembelian, hutang supplier, kas, mutasi stok, dan opname hanya untuk Pemilik', function () {
+    [$o, $c] = fixtures();
+    withShifts($o, $c);
+    $p = PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'tempo', 'due_date' => date('Y-m-d', strtotime('-1 day')), 'items' => [['product_id' => 2, 'qty' => 5, 'unit_cost' => 17000]]]);
+    $p2 = PurchaseService::create($o, ['supplier_id' => 1, 'status' => 'paid', 'pay_method' => 'cash', 'items' => [['product_id' => 2, 'qty' => 1, 'unit_cost' => 17000]]]);
+    $list = HistoryService::purchases($o, []);
+    eq($list['total'], 2, 'dua pembelian');
+    eq(HistoryService::purchases($o, ['status' => 'tempo'])['total'], 1, 'filter status');
+    eq(HistoryService::purchases($o, ['supplier_id' => 1, 'q' => 'PO-'])['total'], 2, 'cari nomor PO');
+    $d = HistoryService::purchase($o, (int) $p['id']);
+    eq($d['pay_status'], 'lewat_tempo', 'tempo lewat jatuh tempo');
+    eq($d['open'], 85000, 'sisa hutang');
+    eq(count($d['items']), 1, 'item pembelian');
+    eq(HistoryService::purchase($o, (int) $p2['id'])['pay_status'], 'lunas', 'tunai lunas');
+    DebtService::paySupplier($o, 1, 85000);
+    eq(HistoryService::purchase($o, (int) $p['id'])['pay_status'], 'lunas', 'lunas setelah bayar');
+    $sup = HistoryService::supplierInvoices($o, 1);
+    eq(count($sup['history']), 2, 'riwayat supplier');
+    eq(count($sup['payments']), 1, 'pembayaran supplier');
+    // kas
+    CashService::manual($o, 'out', 'Listrik', 'Token listrik', 50000);
+    $cash = HistoryService::cash($o, []);
+    eq($cash['summary']['cash_out'] > 0, true, 'kas keluar tercatat');
+    eq($cash['balance'], ReportService::cashBalance(), 'saldo kas dari server');
+    $manual = HistoryService::cash($o, ['kind' => 'manual'])['items'][0];
+    eq($manual['is_system'], false, 'manual');
+    $rev = CashService::reverse($o, (int) $manual['id'], 'salah catat');
+    $after = HistoryService::cash($o, ['kind' => 'manual']);
+    eq($after['items'][0]['reversal_of'], (int) $manual['id'], 'entri pembalik tampil');
+    $orig = array_values(array_filter($after['items'], fn($x) => $x['id'] === (int) $manual['id']))[0];
+    eq($orig['reversed_by'], $rev, 'entri asli menandai pembaliknya');
+    eq(HistoryService::cash($o, ['kind' => 'system'])['items'][0]['is_system'], true, 'catatan otomatis ditandai');
+    // mutasi stok
+    StockService::adjust($o, 2, '-1', 'rusak');
+    $mv = HistoryService::stockMovements($o, ['product_id' => 2]);
+    eq($mv['items'][0]['type'], 'adjustment', 'mutasi terbaru');
+    eq(in_array('purchase', $mv['types'], true), true, 'daftar jenis mutasi');
+    eq(HistoryService::stockMovements($o, ['product_id' => 2, 'type' => 'purchase'])['total'], 2, 'filter jenis');
+    // opname
+    $cnt = StockService::createCount($o);
+    $detail = HistoryService::stockCount($o, (int) $cnt['id']);
+    eq(count($detail['rows']), 2, 'baris opname = produk aktif');
+    eq($detail['status'], 'draft', 'status draft');
+    eq(count(HistoryService::stockCounts($o)), 1, 'daftar opname');
+    // kasir: semua daftar di atas ditolak
+    foreach ([
+        fn() => HistoryService::purchases($c, []), fn() => HistoryService::purchase($c, (int) $p['id']), fn() => HistoryService::cash($c, []),
+        fn() => HistoryService::stockMovements($c, []), fn() => HistoryService::stockCounts($c), fn() => HistoryService::stockCount($c, (int) $cnt['id']),
+        fn() => HistoryService::supplierInvoices($c, 1),
+    ] as $i => $fn) {
+        throws(ForbiddenError::class, $fn, '');
+    }
 });
 
 foreach ($tests as $name => $fn) {
