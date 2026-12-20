@@ -162,3 +162,16 @@ test("Kasir tidak bisa membuka halaman Produk maupun mengubah produk lewat API",
   const r = await page.request.get("http://127.0.0.1:8188/api/products/export");
   expect([401, 403]).toContain(r.status());
 });
+
+test("Kotak centang: teks label bisa diklik untuk mencentang", async ({ page }) => {
+  await login(page, PEMILIK);
+  await page.goto("/produk");
+  await page.getByRole("button", { name: "Tambah Produk" }).click();
+  const dlg = page.getByRole("dialog");
+  const box = dlg.getByRole("checkbox", { name: /Boleh dijual desimal/ });
+  await expect(box).not.toBeChecked();
+  await dlg.getByText("Boleh dijual desimal (kabel per meter, paku per kg)").click();
+  await expect(box).toBeChecked();
+  await dlg.getByText("Boleh dijual desimal (kabel per meter, paku per kg)").click();
+  await expect(box).not.toBeChecked();
+});

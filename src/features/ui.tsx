@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Search, ChevronLeft, ChevronRight, Download, Printer, Plus, X } from "lucide-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
@@ -88,6 +88,29 @@ export function Confirm({
         </div>
       </Modal>
     </>
+  );
+}
+/** Kotak centang dengan label yang terhubung ke input (teks bisa diklik). */
+export function Check({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="checkbox-label">
+      <input
+        id={id}
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <label htmlFor={id}>{label}</label>
+    </div>
   );
 }
 export function Field({ label, children }: { label: string; children: ReactNode }) {

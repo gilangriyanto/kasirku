@@ -41,6 +41,7 @@ Sistem kasir web untuk toko listrik (klien nyata, bukan demo). Proyek ini **tida
 ## Aturan kerja (berlaku di setiap sesi dan langkah)
 
 - **Tidak ada klaim "selesai" tanpa bukti.** Di akhir setiap langkah jalankan `php -l` untuk file PHP yang berubah, tes backend, `npm test`, `npm run lint`, dan `npm run build`, lalu laporkan hasilnya (jumlah lulus/gagal dan error). Kalau tidak bisa dijalankan, katakan terus terang.
+- **Pemeriksaan wajib sebelum SETIAP push:** `tsc --noEmit`, `npm test`, `npm run lint` (0 error), `npm run build`, dan suite e2e PENUH (`npm run test:e2e`, bukan hanya file e2e halaman yang sedang dikerjakan, karena komponen tampilan dipakai bersama). Tes backend dan smoke dijalankan bila ada file backend yang berubah. Satu saja gagal = jangan push. Melewatkan ini (seperti commit `3eef679` yang ter-push dengan error lint) melanggar aturan push.
 - **Kompatibilitas:** backend wajib jalan di PHP 8.1 dan MySQL 5.7 / MariaDB 10.3, walaupun laptop pengembangan memakai versi lebih baru. Jangan memakai fitur PHP 8.2+ atau fitur SQL yang tidak ada di versi itu.
 - **Jangan menetapkan aturan bisnis atas inisiatif sendiri.** Aturan bisnis yang belum diputuskan pemilik proyek dibuat sebagai PENGATURAN yang bisa diubah Pemilik (nilai awal aman) dan dicatat di `docs/DECISIONS.md`. Kalau tidak bisa dijadikan pengaturan, catat sebagai USULAN dan tanyakan dulu.
 - **Setiap aturan bisnis dan bug yang diperbaiki harus punya tes.**

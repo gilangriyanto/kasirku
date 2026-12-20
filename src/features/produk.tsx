@@ -16,7 +16,19 @@ import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { qtyText, rupiah } from "@/lib/format";
 import type { Category, Page, Product } from "@/lib/types";
-import { Add, Button, Confirm, Field, Heading, Input, Modal, Select, Status, TabsBar } from "./ui";
+import {
+  Add,
+  Button,
+  Check,
+  Confirm,
+  Field,
+  Heading,
+  Input,
+  Modal,
+  Select,
+  Status,
+  TabsBar,
+} from "./ui";
 import { useDebounced } from "./kasir/use-debounced";
 import { DownloadButton, FormError, ServerTable, toMoney, useWrite } from "./ops/kit";
 
@@ -479,24 +491,11 @@ function ProductForm({
             />
           </Field>
         </div>
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            alignItems: "center",
-            justifyContent: "flex-start",
-            fontSize: 14,
-            margin: "10px 0",
-          }}
-        >
-          <input
-            type="checkbox"
-            aria-label="Boleh dijual desimal"
-            checked={f.allow_decimal}
-            onChange={(e) => set("allow_decimal", e.target.checked)}
-          />
-          Boleh dijual desimal (kabel per meter, paku per kg)
-        </div>
+        <Check
+          label="Boleh dijual desimal (kabel per meter, paku per kg)"
+          checked={f.allow_decimal}
+          onChange={(v) => set("allow_decimal", v)}
+        />
 
         <h4 style={{ margin: "12px 0 4px" }}>Harga bertingkat (grosir)</h4>
         {tiers.map((t, i) => (
@@ -679,27 +678,14 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
           }}
         />
       </Field>
-      <div
-        style={{
-          display: "flex",
-          gap: 8,
-          alignItems: "center",
-          justifyContent: "flex-start",
-          fontSize: 14,
-          margin: "10px 0",
+      <Check
+        label="Perbarui produk yang kodenya sudah ada"
+        checked={update}
+        onChange={(v) => {
+          setUpdate(v);
+          if (csv) void doPreview(csv, v);
         }}
-      >
-        <input
-          type="checkbox"
-          aria-label="Perbarui produk yang kodenya sudah ada"
-          checked={update}
-          onChange={(e) => {
-            setUpdate(e.target.checked);
-            if (csv) void doPreview(csv, e.target.checked);
-          }}
-        />
-        Perbarui produk yang kodenya sudah ada
-      </div>
+      />
       {busyPreview && <p>Memeriksa {fileName}…</p>}
       <FormError message={error} />
       {preview && (
