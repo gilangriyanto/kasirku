@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Users } from "@/features/settings";
+import { Users } from "@/features/pengguna";
 export const Route = createFileRoute("/pengguna")({
   head: () => ({
     meta: [
